@@ -1,13 +1,33 @@
 import type { LaunchMode } from "../cli-args.js";
+import {
+  matchGlobalKeybinding,
+  parseKeyChordInit,
+  resolveKeybindings,
+  type KeybindingAction,
+  type RawKeybindingsConfig,
+  type ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
-import { mountPreflightGateView, type PreflightGateView } from "../preflight/preflight-gate-view.js";
+import {
+  mountPreflightGateView,
+  type PreflightGateView,
+} from "../preflight/preflight-gate-view.js";
 import {
   createPreflightController,
   type PreflightController,
 } from "../preflight/preflight-runner.js";
-import { computeStageLayout, mountStage, type MountedStageController } from "../stage/mount-stage.js";
+import {
+  computeStageLayout,
+  mountStage,
+  type MountedStageController,
+} from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
+  FocusState,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
@@ -22,6 +42,8 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   container?: HTMLElement;
+  keybindingsPath?: string;
+  keybindings?: RawKeybindingsConfig;
   mode?: LaunchMode;
   skipPreflight?: boolean;
   awaitPreflight?: boolean;
@@ -37,70 +59,7 @@ export interface DeckSummary {
   readonly sceneCount: number;
   readonly sessions: Readonly<Record<string, SessionDefinition>>;
   readonly preflight?: PreflightDefinition;
-}
-
-function parseKeyChordInit(chord: string): KeyboardEventInit {
-  if (chord === " " || chord === "Space") {
-    return { key: " ", code: "Space", bubbles: true, cancelable: true };
-  }
-
-  const tokens = chord.split("+").filter((part) => part.length > 0);
-  let shiftKey = false;
-  let ctrlKey = false;
-  let altKey = false;
-  let metaKey = false;
-  let rawKey = chord;
-
-  if (tokens.length > 1) {
-    rawKey = tokens[tokens.length - 1]!;
-    for (let i = 0; i < tokens.length - 1; i++) {
-      const mod = tokens[i]!.toLowerCase();
-      if (mod === "shift") shiftKey = true;
-      else if (mod === "ctrl" || mod === "control") ctrlKey = true;
-      else if (mod === "alt" || mod === "option" || mod === "opt") altKey = true;
-      else if (mod === "cmd" || mod === "meta" || mod === "command" || mod === "super") {
-        metaKey = true;
-      }
-    }
-  }
-
-  if (rawKey === "Space" || rawKey === " ") {
-    return {
-      key: " ",
-      code: "Space",
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
-    };
-  }
-
-  if (rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey)) {
-    const key = shiftKey ? rawKey.toUpperCase() : rawKey.toLowerCase();
-    return {
-      key,
-      code: `Key${rawKey.toUpperCase()}`,
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
-    };
-  }
-
-  return {
-    key: rawKey,
-    code: rawKey,
-    shiftKey,
-    ctrlKey,
-    altKey,
-    metaKey,
-    bubbles: true,
-    cancelable: true,
-  };
+  readonly keybindings?: RawKeybindingsConfig;
 }
 
 export class PresentorRuntime {
@@ -108,6 +67,7 @@ export class PresentorRuntime {
   private readonly hostContainer: HTMLElement;
   private readonly ownedContainer: HTMLElement | null;
   private readonly launchMode: LaunchMode;
+  private readonly resolvedKeybindings: ResolvedKeybindings;
   private readonly preflightController: PreflightController;
   private currentViewport: StageDimensions;
   private stageController: MountedStageController | null = null;
@@ -121,6 +81,7 @@ export class PresentorRuntime {
     ownedContainer: HTMLElement | null,
     viewport: StageDimensions,
     launchMode: LaunchMode,
+    resolvedKeybindings: ResolvedKeybindings,
     options: PresentorRuntimeOptions,
     skipPreflight = false,
   ) {
@@ -129,6 +90,7 @@ export class PresentorRuntime {
     this.ownedContainer = ownedContainer;
     this.currentViewport = { ...viewport };
     this.launchMode = launchMode;
+    this.resolvedKeybindings = resolvedKeybindings;
 
     this.preflightController = createPreflightController(deckBundle, {
       skip: skipPreflight,
@@ -157,7 +119,15 @@ export class PresentorRuntime {
     deckDir: string,
     options: PresentorRuntimeOptions = {},
   ): Promise<PresentorRuntime> {
-    const deckBundle = await loadDeckFromDirectory(deckDir);
+    const [deckBundle, userKeybindings] = await Promise.all([
+      loadDeckFromDirectory(deckDir),
+      loadKeybindingsFile(options.keybindingsPath ?? resolveDefaultKeybindingsPath()),
+    ]);
+    const resolvedKeybindings = resolveKeybindings(
+      userKeybindings,
+      deckBundle.keybindings,
+      options.keybindings,
+    );
     const viewport = options.viewport ?? { ...deckBundle.stage };
     const mode: LaunchMode = options.mode ?? "present";
     const skipPreflight = options.skipPreflight ?? mode === "dev";
@@ -178,6 +148,7 @@ export class PresentorRuntime {
       ownedContainer,
       viewport,
       mode,
+      resolvedKeybindings,
       options,
       skipPreflight,
     );
@@ -202,6 +173,7 @@ export class PresentorRuntime {
           this.stageController = await mountStage(this.deckBundle, {
             hostContainer: this.hostContainer,
             viewport: this.currentViewport,
+            keybindings: this.resolvedKeybindings,
           });
         }
       })().finally(() => {
@@ -281,6 +253,7 @@ export class PresentorRuntime {
       sceneCount: this.deckBundle.scenes.length,
       sessions: sessionsCopy,
       preflight: this.deckBundle.preflight,
+      keybindings: this.deckBundle.keybindings,
     };
   }
 
@@ -306,6 +279,28 @@ export class PresentorRuntime {
       throw new Error("Stage is locked until Preflight succeeds.");
     }
     return this.stageController.sessionLayerElement;
+  }
+
+  get focus(): FocusState {
+    return this.stageController
+      ? this.stageController.focus
+      : { owner: "stage", sessionName: null };
+  }
+
+  get keybindings(): ResolvedKeybindings {
+    return this.stageController ? this.stageController.keybindings : this.resolvedKeybindings;
+  }
+
+  get paletteOpen(): boolean {
+    return this.stageController ? this.stageController.paletteOpen : false;
+  }
+
+  engageSession(sessionName: string): boolean {
+    return this.stageController ? this.stageController.engageSession(sessionName) : false;
+  }
+
+  disengageSession(): boolean {
+    return this.stageController ? this.stageController.disengageSession() : false;
   }
 
   get activeSceneIndex(): number {
@@ -385,6 +380,30 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.stepBack() : false;
   }
 
+  forceStepForward(): boolean {
+    return this.stageController ? this.stageController.forceStepForward() : false;
+  }
+
+  forceStepBack(): boolean {
+    return this.stageController ? this.stageController.forceStepBack() : false;
+  }
+
+  openPalette(): void {
+    this.stageController?.openPalette();
+  }
+
+  closePalette(): void {
+    this.stageController?.closePalette();
+  }
+
+  togglePalette(): boolean {
+    return this.stageController ? this.stageController.togglePalette() : false;
+  }
+
+  executeKeyAction(action: KeybindingAction): boolean {
+    return this.stageController ? this.stageController.executeKeyAction(action) : false;
+  }
+
   nextBookmark(): boolean {
     return this.stageController ? this.stageController.nextBookmark() : false;
   }
@@ -405,17 +424,64 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.undo() : false;
   }
 
-  pressKey(keyOrInit: string | KeyboardEventInit): void {
+  pressKey(keyOrInit: string | KeyboardEventInit): boolean {
     if (!this.stageController) {
-      return;
+      return false;
     }
+
     const win = this.viewportElement.ownerDocument.defaultView ?? window;
     const init: KeyboardEventInit =
       typeof keyOrInit === "string"
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
 
-    win.dispatchEvent(new win.KeyboardEvent("keydown", init));
+    // 1. Global-tier presenter chords are intercepted at window level regardless of focus owner
+    const globalMatch = matchGlobalKeybinding(
+      {
+        key: init.key ?? "",
+        code: init.code,
+        metaKey: init.metaKey,
+        ctrlKey: init.ctrlKey,
+        altKey: init.altKey,
+        shiftKey: init.shiftKey,
+      },
+      this.keybindings,
+    );
+    if (globalMatch) {
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    // 2. When a Session holds focus, all non-global keys route strictly to the Target App
+    const currentFocus = this.focus;
+    if (currentFocus.owner === "session") {
+      const focusedSession = this.getSession(currentFocus.sessionName);
+      if (focusedSession) {
+        try {
+          const innerDoc = focusedSession.frameElement.contentDocument;
+          const innerWin = focusedSession.frameElement.contentWindow;
+          if (innerDoc && innerWin && "KeyboardEvent" in innerWin) {
+            const innerTarget = innerDoc.activeElement ?? innerDoc.body ?? innerDoc;
+            const InnerKeyboardEvent = (
+              innerWin as Window & { KeyboardEvent: typeof KeyboardEvent }
+            ).KeyboardEvent;
+            innerTarget.dispatchEvent(new InnerKeyboardEvent("keydown", init));
+            return false;
+          }
+        } catch {
+          // Cross-origin frame
+        }
+      }
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return false;
+    }
+
+    // 3. Stage Focus: dispatch to Stage window
+    const event = new win.KeyboardEvent("keydown", init);
+    win.dispatchEvent(event);
+    return event.defaultPrevented;
   }
 
   async close(): Promise<void> {

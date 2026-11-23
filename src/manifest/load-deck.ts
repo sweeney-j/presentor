@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { RawKeybindingsConfig } from "../keybindings/keybindings.js";
 import {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
   parseSessionViewport,
@@ -74,6 +75,7 @@ export interface RawDeckManifest {
   sessions?: Record<string, string | RawSessionManifestEntry> | RawSessionManifestEntry[];
   preflight?: string | RawPreflightManifest;
   scenes?: Array<string | RawSceneManifestEntry>;
+  keybindings?: RawKeybindingsConfig;
 }
 
 function resolveStageDimensions(manifest: RawDeckManifest): StageDimensions {
@@ -378,5 +380,6 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
     sessions,
     preflight,
     scenes,
+    keybindings: manifest.keybindings,
   };
 }

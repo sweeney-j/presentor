@@ -1,3 +1,4 @@
+import type { GlobalKeyAction, ResolvedKeybindings } from "../../keybindings/keybindings.js";
 import {
   mountPreflightGateView,
   type PreflightGateView,
@@ -7,6 +8,9 @@ import type { LoadedDeckBundle, PreflightStateSnapshot } from "../../stage/types
 
 interface PresentorHostBridge {
   getDeck(): Promise<LoadedDeckBundle>;
+  getKeybindings?(): Promise<ResolvedKeybindings>;
+  notifyDisengageSession?(): void;
+  onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
   getPreflightState(): Promise<PreflightStateSnapshot>;
   retryPreflight(): Promise<PreflightStateSnapshot>;
   onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
@@ -25,7 +29,10 @@ async function bootStageRenderer(): Promise<void> {
   }
 
   const host = window.presentorHost;
-  const deck = await host.getDeck();
+  const [deck, keybindings] = await Promise.all([
+    host.getDeck(),
+    host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
+  ]);
   document.title = deck.title ? `${deck.title} — Presentor` : "Presentor";
 
   let stageController: MountedStageController | null = null;
@@ -45,6 +52,10 @@ async function bootStageRenderer(): Promise<void> {
           viewport: {
             width: window.innerWidth,
             height: window.innerHeight,
+          },
+          keybindings,
+          onDisengageSession: () => {
+            host.notifyDisengageSession?.();
           },
         });
       })().finally(() => {
@@ -79,6 +90,10 @@ async function bootStageRenderer(): Promise<void> {
       gateView.update(state);
     }
   }
+
+  host.onGlobalAction?.((action) => {
+    stageController?.executeKeyAction(action);
+  });
 
   host.onPreflightUpdate((snapshot) => {
     handlePreflightSnapshot(snapshot);
