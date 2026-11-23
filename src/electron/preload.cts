@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { LaunchMode } from "../cli-args.js";
-import type { GlobalKeyAction, ResolvedKeybindings } from "../keybindings/keybindings.js";
+import type {
+  GlobalKeyAction,
+  KeybindingAction,
+  ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import type {
+  PresenterAction,
+  PresenterStateSnapshot,
+} from "../presenter/presenter-view.js";
 import type {
   DevAuthoringError,
   LoadedDeckBundle,
@@ -12,6 +20,23 @@ contextBridge.exposeInMainWorld("presentorHost", {
   getDeck: (): Promise<LoadedDeckBundle> => ipcRenderer.invoke("presentor:get-deck"),
   getKeybindings: (): Promise<ResolvedKeybindings> =>
     ipcRenderer.invoke("presentor:get-keybindings"),
+  updateKeybinding: (
+    tier: "global" | "stage",
+    action: KeybindingAction,
+    chords: readonly string[],
+  ): Promise<ResolvedKeybindings> =>
+    ipcRenderer.invoke("presentor:update-keybinding", { tier, action, chords: [...chords] }),
+  resetKeybindings: (): Promise<ResolvedKeybindings> =>
+    ipcRenderer.invoke("presentor:reset-keybindings"),
+  onKeybindingsUpdated: (listener: (bindings: ResolvedKeybindings) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, bindings: ResolvedKeybindings): void => {
+      listener(bindings);
+    };
+    ipcRenderer.on("presentor:keybindings-updated", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:keybindings-updated", handler);
+    };
+  },
   notifyDisengageSession: (): void => {
     ipcRenderer.send("presentor:disengage-session");
   },
@@ -77,6 +102,45 @@ contextBridge.exposeInMainWorld("presentorHost", {
     ipcRenderer.on("presentor:session-did-navigate", handler);
     return () => {
       ipcRenderer.removeListener("presentor:session-did-navigate", handler);
+    };
+  },
+  togglePresenterView: (): Promise<boolean> =>
+    ipcRenderer.invoke("presentor:toggle-presenter-view"),
+  setPresenterViewOpen: (open: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("presentor:set-presenter-view-open", open),
+  onPresenterViewVisibility: (listener: (open: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, open: boolean): void => {
+      listener(open);
+    };
+    ipcRenderer.on("presentor:presenter-view-visibility", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:presenter-view-visibility", handler);
+    };
+  },
+  publishStageState: (state: PresenterStateSnapshot): void => {
+    ipcRenderer.send("presentor:stage-state", state);
+  },
+  getPresenterState: (): Promise<PresenterStateSnapshot | null> =>
+    ipcRenderer.invoke("presentor:get-presenter-state"),
+  onPresenterState: (listener: (state: PresenterStateSnapshot) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: PresenterStateSnapshot): void => {
+      listener(state);
+    };
+    ipcRenderer.on("presentor:presenter-state", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:presenter-state", handler);
+    };
+  },
+  sendPresenterAction: (action: PresenterAction): void => {
+    ipcRenderer.send("presentor:presenter-action", action);
+  },
+  onPresenterAction: (listener: (action: PresenterAction) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: PresenterAction): void => {
+      listener(action);
+    };
+    ipcRenderer.on("presentor:presenter-action", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:presenter-action", handler);
     };
   },
 });

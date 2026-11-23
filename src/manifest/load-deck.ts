@@ -391,7 +391,7 @@ export async function loadDeckFromDirectory(
       scenes.push({
         id: deriveSceneId(fallbackSrc, scenes.length, explicitId),
         title: normalized.title ?? block.title,
-        notes: normalized.notes ?? block.notes,
+        notes: normalized.notes ?? block.notes ?? extracted.notes,
         bookmark:
           blocks.length === 1
             ? normalized.bookmark ?? block.bookmark

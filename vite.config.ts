@@ -10,5 +10,11 @@ export default defineConfig({
   build: {
     outDir: path.resolve(rootDir, "dist/renderer"),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(rootDir, "src/electron/renderer/index.html"),
+        presenter: path.resolve(rootDir, "src/electron/renderer/presenter.html"),
+      },
+    },
   },
 });

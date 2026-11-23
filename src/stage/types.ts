@@ -185,6 +185,7 @@ export interface MountedSceneSummary {
   readonly id: string;
   readonly index: number;
   readonly title?: string;
+  readonly notes?: string;
   readonly element: HTMLElement;
   readonly active: boolean;
   readonly stepCount: number;

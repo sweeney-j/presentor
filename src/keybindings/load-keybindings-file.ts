@@ -43,3 +43,13 @@ export async function loadKeybindingsFile(
     throw err;
   }
 }
+
+export async function saveKeybindingsFile(
+  config: RawKeybindingsConfig,
+  filePath: string = resolveDefaultKeybindingsPath(),
+): Promise<void> {
+  const resolvedPath = path.resolve(filePath);
+  await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
+  const serialized = `${JSON.stringify(config, null, 2)}\n`;
+  await fs.writeFile(resolvedPath, serialized, "utf8");
+}
