@@ -1,0 +1,24 @@
+<style>
+  @keyframes reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  :scope {
+    background-color: rgb(12, 18, 34);
+  }
+  .headline {
+    color: rgb(248, 250, 252);
+    animation: reveal 250ms ease-out;
+  }
+</style>
+
+<div class="scene-body">
+  <h1 class="headline">Live Technical Demos</h1>
+</div>
+
+<script type="module">
+  const badge = "scene-one";
+  export default function (scene) {
+    scene.root.dataset.initializedBy = badge;
+  }
+</script>
