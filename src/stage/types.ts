@@ -3,6 +3,12 @@ export interface StageDimensions {
   height: number;
 }
 
+export interface SessionDefinition {
+  name: string;
+  url: string;
+  viewport: StageDimensions;
+}
+
 export interface SceneScriptDescriptor {
   code: string;
   sourceUrl: string;
@@ -22,6 +28,7 @@ export interface LoadedDeckBundle {
   title?: string;
   directory: string;
   stage: StageDimensions;
+  sessions: Record<string, SessionDefinition>;
   scenes: LoadedSceneDefinition[];
 }
 
@@ -52,4 +59,33 @@ export interface MountedSceneSummary {
   readonly title?: string;
   readonly element: HTMLElement;
   readonly active: boolean;
+}
+
+export interface SessionSlotGeometry {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly scale: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly borderRadius: string;
+  readonly opacity: number;
+  readonly zIndex: number;
+  readonly rotationDeg: number;
+}
+
+export interface MountedSessionSummary {
+  readonly name: string;
+  readonly initialUrl: string;
+  readonly url: string;
+  readonly defaultViewport: StageDimensions;
+  readonly viewport: StageDimensions;
+  readonly visible: boolean;
+  readonly hostElement: HTMLElement;
+  readonly frameElement: HTMLIFrameElement;
+  readonly activeSlotElement: HTMLElement | null;
+  readonly geometry: SessionSlotGeometry | null;
 }

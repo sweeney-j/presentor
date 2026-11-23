@@ -1,10 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  DEFAULT_DESKTOP_SESSION_VIEWPORT,
+  parseSessionViewport,
+  type RawViewportSpec,
+} from "../stage/session-viewport.js";
 import type {
   LoadedDeckBundle,
   LoadedSceneDefinition,
   SceneScriptDescriptor,
+  SessionDefinition,
   StageDimensions,
 } from "../stage/types.js";
 import { extractSceneAssetsFromHtml, splitHtmlIntoSceneBlocks } from "./parse-scene-html.js";
@@ -21,18 +27,88 @@ export interface RawSceneManifestEntry {
   src: string;
 }
 
+export interface RawSessionManifestEntry {
+  name?: string;
+  url?: string;
+  src?: string;
+  initialUrl?: string;
+  viewport?: RawViewportSpec;
+}
+
 export interface RawDeckManifest {
   title?: string;
   stage?: Partial<StageDimensions>;
   resolution?: Partial<StageDimensions>;
+  sessions?: Record<string, string | RawSessionManifestEntry> | RawSessionManifestEntry[];
   scenes?: Array<string | RawSceneManifestEntry>;
 }
 
 function resolveStageDimensions(manifest: RawDeckManifest): StageDimensions {
   const raw = manifest.stage ?? manifest.resolution;
-  const width = typeof raw?.width === "number" && raw.width > 0 ? raw.width : DEFAULT_STAGE_DIMENSIONS.width;
-  const height = typeof raw?.height === "number" && raw.height > 0 ? raw.height : DEFAULT_STAGE_DIMENSIONS.height;
+  const width =
+    typeof raw?.width === "number" && raw.width > 0 ? raw.width : DEFAULT_STAGE_DIMENSIONS.width;
+  const height =
+    typeof raw?.height === "number" && raw.height > 0
+      ? raw.height
+      : DEFAULT_STAGE_DIMENSIONS.height;
   return { width, height };
+}
+
+function resolveSessionDefinitions(manifest: RawDeckManifest): Record<string, SessionDefinition> {
+  const rawSessions = manifest.sessions;
+  const resolved: Record<string, SessionDefinition> = {};
+  if (!rawSessions) {
+    return resolved;
+  }
+
+  if (Array.isArray(rawSessions)) {
+    for (const entry of rawSessions) {
+      const name = entry.name?.trim();
+      if (!name) {
+        throw new Error("Each Session entry in deck.json `sessions` array must include a `name`.");
+      }
+      const url = (entry.url ?? entry.src ?? entry.initialUrl ?? "").trim();
+      if (!url) {
+        throw new Error(`Session "${name}" in deck.json must declare an initial \`url\`.`);
+      }
+      resolved[name] = {
+        name,
+        url,
+        viewport: parseSessionViewport(entry.viewport, DEFAULT_DESKTOP_SESSION_VIEWPORT),
+      };
+    }
+    return resolved;
+  }
+
+  for (const [rawName, entry] of Object.entries(rawSessions)) {
+    const name = rawName.trim();
+    if (!name) {
+      continue;
+    }
+    if (typeof entry === "string") {
+      const url = entry.trim();
+      if (!url) {
+        throw new Error(`Session "${name}" in deck.json must declare a non-empty URL.`);
+      }
+      resolved[name] = {
+        name,
+        url,
+        viewport: { ...DEFAULT_DESKTOP_SESSION_VIEWPORT },
+      };
+    } else {
+      const url = (entry.url ?? entry.src ?? entry.initialUrl ?? "").trim();
+      if (!url) {
+        throw new Error(`Session "${name}" in deck.json must declare an initial \`url\`.`);
+      }
+      resolved[name] = {
+        name,
+        url,
+        viewport: parseSessionViewport(entry.viewport, DEFAULT_DESKTOP_SESSION_VIEWPORT),
+      };
+    }
+  }
+
+  return resolved;
 }
 
 function deriveSceneId(src: string, index: number, explicitId?: string): string {
@@ -93,6 +169,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
   const manifest = JSON.parse(rawManifestText) as RawDeckManifest;
 
   const stage = resolveStageDimensions(manifest);
+  const sessions = resolveSessionDefinitions(manifest);
   const rawScenes = manifest.scenes ?? [];
   const scenes: LoadedSceneDefinition[] = [];
 
@@ -165,6 +242,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
     title: manifest.title,
     directory: resolvedDir,
     stage,
+    sessions,
     scenes,
   };
 }

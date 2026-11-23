@@ -4,6 +4,7 @@ import { app, BrowserWindow, ipcMain } from "electron";
 import { parseCliArgs } from "../cli-args.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
+import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -15,7 +16,9 @@ function resolveTargetDeckDir(): string {
   return parsed.deckDir;
 }
 
-async function createStageWindow(deckBundle: LoadedDeckBundle): Promise<BrowserWindow> {
+async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<BrowserWindow> {
+  const stageSession = createEphemeralStageSession();
+
   const win = new BrowserWindow({
     width: 1280,
     height: 720,
@@ -24,6 +27,7 @@ async function createStageWindow(deckBundle: LoadedDeckBundle): Promise<BrowserW
     autoHideMenuBar: true,
     backgroundColor: "#000000",
     webPreferences: {
+      session: stageSession,
       preload: path.join(currentDir, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
