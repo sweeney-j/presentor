@@ -1,19 +1,23 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain } from "electron";
-import { parseCliArgs } from "../cli-args.js";
+import { parseCliArgs, type LaunchMode } from "../cli-args.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
+import { createPreflightController } from "../preflight/preflight-runner.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
 import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveTargetDeckDir(): string {
+function resolveTargetLaunch(): { mode: LaunchMode; deckDir: string } {
   if (process.env.PRESENTOR_DECK_DIR) {
-    return path.resolve(process.env.PRESENTOR_DECK_DIR);
+    const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
+    return {
+      mode: envMode,
+      deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
+    };
   }
-  const parsed = parseCliArgs(process.argv.slice(1), process.cwd());
-  return parsed.deckDir;
+  return parseCliArgs(process.argv.slice(1), process.cwd());
 }
 
 async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<BrowserWindow> {
@@ -43,17 +47,50 @@ async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<Browser
 }
 
 async function bootstrap(): Promise<void> {
-  const deckDir = resolveTargetDeckDir();
+  const { mode, deckDir } = resolveTargetLaunch();
   const deckBundle = await loadDeckFromDirectory(deckDir);
 
-  ipcMain.handle("presentor:get-deck", () => deckBundle);
+  const preflightController = createPreflightController(deckBundle, {
+    skip: mode === "dev",
+    onUpdate: (snapshot) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("presentor:preflight-update", snapshot);
+        }
+      }
+    },
+  });
 
-  await app.whenReady();
-  await createStageWindow(deckBundle);
+  ipcMain.handle("presentor:get-deck", () => deckBundle);
+  ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
+  ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
+
+  let cleanupStarted = false;
+  let cleanupFinished = false;
+
+  app.on("before-quit", (event) => {
+    if (cleanupFinished) {
+      return;
+    }
+    event.preventDefault();
+    if (cleanupStarted) {
+      return;
+    }
+    cleanupStarted = true;
+    void preflightController.close().finally(() => {
+      cleanupFinished = true;
+      app.quit();
+    });
+  });
 
   app.on("window-all-closed", () => {
     app.quit();
   });
+
+  void preflightController.start();
+
+  await app.whenReady();
+  await createStageWindow(deckBundle);
 }
 
 bootstrap().catch((err) => {

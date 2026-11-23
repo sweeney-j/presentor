@@ -23,10 +23,19 @@ export type {
   LoadedSceneDefinition,
   MountedSceneSummary,
   MountedSessionSummary,
+  PreflightDefinition,
+  PreflightFailureKind,
+  PreflightLogEntry,
+  PreflightPhase,
+  PreflightServiceDefinition,
+  PreflightServiceStatus,
+  PreflightStateSnapshot,
+  PreflightStatus,
   SceneHandle,
   SceneScriptDescriptor,
   SceneStepDefinition,
   SessionDefinition,
+  SessionReadinessStatus,
   SessionSlotGeometry,
   StageDimensions,
   StageLayoutMetrics,
@@ -34,8 +43,17 @@ export type {
   StepTransitionContext,
 } from "./stage/types.js";
 export {
+  DEFAULT_PREFLIGHT_INTERVAL_MS,
+  DEFAULT_PREFLIGHT_TIMEOUT_MS,
   loadDeckFromDirectory,
   type RawDeckManifest,
+  type RawPreflightManifest,
+  type RawPreflightServiceEntry,
   type RawSceneManifestEntry,
   type RawSessionManifestEntry,
 } from "./manifest/load-deck.js";
+export {
+  createPreflightController,
+  type PreflightController,
+  type PreflightControllerOptions,
+} from "./preflight/preflight-runner.js";
