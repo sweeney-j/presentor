@@ -753,4 +753,155 @@ describe("PresentorRuntime — Cmd+K Palette, Keybinding Settings & Presenter Vi
     // Audience Stage remained chromeless throughout all Presenter View operations
     expect(runtime.stageElement.querySelectorAll("header, nav, toolbar, button")).toHaveLength(0);
   });
+
+  it("maintains identical keybinding precedence (DEFAULT_KEYBINDINGS -> user keybindings.json -> per-Deck deck.json) immediately after Cmd+K Settings edits and across restarts", async () => {
+    const configDir = await createDeckFixture({});
+    const keybindingsPath = path.join(configDir, "user", "keybindings.json");
+
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Precedence Consistency Deck",
+        keybindings: {
+          stage: {
+            stepForward: "F8",
+          },
+        },
+        scenes: ["01-one.html", "02-two.html", "03-three.html"],
+      }),
+      "01-one.html": `<h1>One</h1>`,
+      "02-two.html": `<h1>Two</h1>`,
+      "03-three.html": `<h1>Three</h1>`,
+    });
+
+    const runtime = await PresentorRuntime.open(deckDir, { keybindingsPath });
+    openRuntimes.push(runtime);
+
+    // Edit user keybindings.json via Cmd+K Settings:
+    // 1) global.openPalette -> Cmd+J (not overridden by deck.json)
+    // 2) stage.stepForward -> PageDown (IS overridden by deck.json's per-Deck F8)
+    runtime.pressKey("Cmd+K");
+    runtime.paletteElement!
+      .querySelector<HTMLElement>('[data-palette-item][data-command-kind="settings"]')!
+      .click();
+
+    const openPaletteInput = runtime.paletteElement!.querySelector<HTMLInputElement>(
+      '[data-keybinding-input="openPalette"]',
+    )!;
+    openPaletteInput.value = "Cmd+J";
+    runtime.paletteElement!
+      .querySelector<HTMLButtonElement>('[data-keybinding-save="openPalette"]')!
+      .click();
+    await flushRuntimeTasks();
+
+    const stepForwardInput = runtime.paletteElement!.querySelector<HTMLInputElement>(
+      '[data-keybinding-input="stepForward"]',
+    )!;
+    stepForwardInput.value = "PageDown";
+    runtime.paletteElement!
+      .querySelector<HTMLButtonElement>('[data-keybinding-save="stepForward"]')!
+      .click();
+    await flushRuntimeTasks();
+
+    runtime.pressKey("Escape");
+
+    // Persisted user keybindings.json contains both user preferences
+    const persisted = JSON.parse(await fs.readFile(keybindingsPath, "utf8")) as {
+      global: Record<string, string[]>;
+      stage: Record<string, string[]>;
+    };
+    expect(persisted.global.openPalette).toEqual(["Cmd+J"]);
+    expect(persisted.stage.stepForward).toEqual(["PageDown"]);
+
+    // Live runtime precedence matches cold restart: Cmd+J works, and per-Deck F8 still overrides user PageDown!
+    expect(runtime.keybindings.global.openPalette).toEqual(["Cmd+J"]);
+    expect(runtime.keybindings.stage.stepForward).toEqual(["F8"]);
+    runtime.pressKey("PageDown");
+    expect(runtime.activeSceneIndex).toBe(0);
+    runtime.pressKey("F8");
+    expect(runtime.activeSceneIndex).toBe(1);
+
+    const reopened = await PresentorRuntime.open(deckDir, { keybindingsPath });
+    openRuntimes.push(reopened);
+    expect(reopened.keybindings).toEqual(runtime.keybindings);
+  });
+
+  it("tracks Session health status (healthy & healthError) on MountedSessionSummary and Presenter View across frame load failures, Preflight failures, and Reset Session recovery", async () => {
+    const healthyServer = await startDemoServer();
+
+    // Create a server we can close first so initial dev load fails, then restart on the same port to recover
+    const toggleHolder: { allowConnections: boolean } = { allowConnections: false };
+    const recoverableServer = http.createServer((req, res) => {
+      if (!toggleHolder.allowConnections) {
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<!doctype html><html><body><h1>Recovered App</h1></body></html>");
+    });
+    await new Promise<void>((resolve) => recoverableServer.listen(0, "127.0.0.1", () => resolve()));
+    openServers.push(recoverableServer);
+    const recoverablePort = (recoverableServer.address() as AddressInfo).port;
+
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Session Health Deck",
+        preflight: {
+          timeoutMs: 250,
+          intervalMs: 30,
+        },
+        sessions: {
+          storefront: `${healthyServer.origin}/products`,
+          flaky: `http://127.0.0.1:${recoverablePort}/dashboard`,
+        },
+        scenes: ["01-live.html"],
+      }),
+      "01-live.html": `
+        <presentor-session name="storefront"></presentor-session>
+        <presentor-session name="flaky"></presentor-session>
+      `,
+    });
+
+    const runtime = await PresentorRuntime.open(deckDir, { mode: "dev" });
+    openRuntimes.push(runtime);
+    await flushRuntimeTasks();
+
+    const pv = runtime.openPresenterView()!;
+    expect(pv).not.toBeNull();
+
+    // Storefront loaded cleanly -> healthy: true & "Healthy" badge in Presenter View
+    expect(runtime.getSession("storefront")!.healthy).toBe(true);
+    expect(runtime.getSession("storefront")!.healthError).toBeUndefined();
+    const storefrontCard = pv.element.querySelector<HTMLElement>(
+      '[data-presenter-session="storefront"]',
+    )!;
+    expect(storefrontCard.getAttribute("data-healthy")).toBe("true");
+    expect(
+      storefrontCard.querySelector('[data-presenter-session-health="storefront"]')?.textContent,
+    ).toBe("Healthy");
+
+    // Flaky failed initial frame load (socket destroyed) AND/OR manual Preflight failure -> healthy: false & "Unhealthy" badge
+    await runtime.runPreflight();
+    await flushRuntimeTasks();
+
+    expect(runtime.getSession("flaky")!.healthy).toBe(false);
+    expect(runtime.getSession("flaky")!.healthError).toBeTruthy();
+    let flakyCard = pv.element.querySelector<HTMLElement>('[data-presenter-session="flaky"]')!;
+    expect(flakyCard.getAttribute("data-healthy")).toBe("false");
+    expect(
+      flakyCard.querySelector('[data-presenter-session-health="flaky"]')?.textContent,
+    ).toBe("Unhealthy");
+
+    // Bring flaky server back online and click Reset Session in Presenter View -> clears healthError and restores Healthy!
+    toggleHolder.allowConnections = true;
+    pv.element.querySelector<HTMLButtonElement>('[data-presenter-reset-session="flaky"]')!.click();
+    await flushRuntimeTasks();
+
+    expect(runtime.getSession("flaky")!.healthy).toBe(true);
+    expect(runtime.getSession("flaky")!.healthError).toBeUndefined();
+    flakyCard = pv.element.querySelector<HTMLElement>('[data-presenter-session="flaky"]')!;
+    expect(flakyCard.getAttribute("data-healthy")).toBe("true");
+    expect(
+      flakyCard.querySelector('[data-presenter-session-health="flaky"]')?.textContent,
+    ).toBe("Healthy");
+  });
 });

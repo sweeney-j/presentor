@@ -1,13 +1,19 @@
 import type { LaunchMode } from "../cli-args.js";
 import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
 import {
+  applyKeybindingUpdate,
+  createDefaultKeybindingsConfig,
+  isGlobalKeyAction,
   matchGlobalKeybinding,
   parseKeyChordInit,
   resolveKeybindings,
+  type GlobalKeyAction,
   type KeybindingAction,
+  type KeybindingUpdate,
   type RawKeyChordSpec,
   type RawKeybindingsConfig,
   type ResolvedKeybindings,
+  type StageKeyAction,
 } from "../keybindings/keybindings.js";
 import {
   loadKeybindingsFile,
@@ -34,6 +40,7 @@ import {
 import {
   computeStageLayout,
   mountStage,
+  syncStageSessionHealthFromPreflight,
   toDevAuthoringError,
   type MountedStageController,
   type SessionHostAdapter,
@@ -268,7 +275,6 @@ export class PresentorRuntime {
   private readonly keybindingsPath: string;
   private readonly optionKeybindings: RawKeybindingsConfig | undefined;
   private userKeybindings: RawKeybindingsConfig | undefined;
-  private settingsOverrides: RawKeybindingsConfig = {};
   private resolvedKeybindings: ResolvedKeybindings;
   private readonly preflightController: PreflightController;
   private readonly runtimeOptions: PresentorRuntimeOptions;
@@ -314,6 +320,9 @@ export class PresentorRuntime {
       intervalMs: options.preflightIntervalMs,
       onUpdate: (snapshot) => {
         this.gateView?.update(snapshot);
+        if (this.stageController) {
+          syncStageSessionHealthFromPreflight(this.stageController, snapshot);
+        }
         options.onPreflightUpdate?.(snapshot);
       },
     });
@@ -390,6 +399,14 @@ export class PresentorRuntime {
     return runtime;
   }
 
+  private computeResolvedKeybindings(): ResolvedKeybindings {
+    return resolveKeybindings(
+      this.userKeybindings,
+      this.deckBundle.keybindings,
+      this.optionKeybindings,
+    );
+  }
+
   private startDevWatcher(): void {
     if (this.deckWatcher || this.closed || this.launchMode !== "dev") {
       return;
@@ -402,12 +419,7 @@ export class PresentorRuntime {
           return;
         }
         this.deckBundle = nextBundle;
-        this.resolvedKeybindings = resolveKeybindings(
-          this.userKeybindings,
-          nextBundle.keybindings,
-          this.runtimeOptions.keybindings,
-          this.settingsOverrides,
-        );
+        this.resolvedKeybindings = this.computeResolvedKeybindings();
         this.preflightController.updateDeck(nextBundle);
         this.pendingDevError = null;
         if (this.stageController) {
@@ -455,11 +467,15 @@ export class PresentorRuntime {
             keybindings: this.resolvedKeybindings,
             sessionHostAdapter,
             presenterViewOpen: this.isPresenterViewOpen,
+            onRunPreflight:
+              this.launchMode === "dev"
+                ? () => this.runPreflight()
+                : undefined,
             onTogglePresenterView: () => {
               this.togglePresenterView();
             },
-            onUpdateKeybinding: async (tier, action, chords) => {
-              await this.updateKeybinding(tier, action, chords);
+            onUpdateKeybinding: async (update) => {
+              await this.updateKeybinding(update);
             },
             onResetKeybindings: async () => {
               await this.resetKeybindings();
@@ -468,6 +484,10 @@ export class PresentorRuntime {
               this.syncPresenterViewState();
             },
           });
+          syncStageSessionHealthFromPreflight(
+            this.stageController,
+            this.preflightController.getSnapshot(),
+          );
           if (this.pendingDevError) {
             this.stageController.setDevError(this.pendingDevError);
             this.pendingDevError = null;
@@ -686,60 +706,50 @@ export class PresentorRuntime {
     return this.isPresenterViewOpen;
   }
 
-  async updateKeybinding(
-    tier: "global" | "stage",
-    action: KeybindingAction,
+  updateKeybinding(update: KeybindingUpdate): Promise<ResolvedKeybindings>;
+  updateKeybinding(
+    tier: "global",
+    action: GlobalKeyAction,
     chords: RawKeyChordSpec,
+  ): Promise<ResolvedKeybindings>;
+  updateKeybinding(
+    tier: "stage",
+    action: StageKeyAction,
+    chords: RawKeyChordSpec,
+  ): Promise<ResolvedKeybindings>;
+  async updateKeybinding(
+    updateOrTier: KeybindingUpdate | "global" | "stage",
+    action?: KeybindingAction,
+    chords?: RawKeyChordSpec,
   ): Promise<ResolvedKeybindings> {
-    const patch: RawKeybindingsConfig =
-      tier === "global"
-        ? { global: { [action]: chords } }
-        : { stage: { [action]: chords } };
+    let update: KeybindingUpdate;
+    if (typeof updateOrTier === "object") {
+      update = updateOrTier;
+    } else if (!action) {
+      throw new Error("Keybinding action is required.");
+    } else if (updateOrTier === "global" && isGlobalKeyAction(action)) {
+      update = { tier: "global", action, chords: chords ?? [] };
+    } else if (updateOrTier === "stage" && !isGlobalKeyAction(action)) {
+      update = { tier: "stage", action, chords: chords ?? [] };
+    } else {
+      throw new Error(`Invalid keybinding action "${action}" for tier "${updateOrTier}".`);
+    }
 
-    const nextUserResolved = resolveKeybindings(this.userKeybindings, patch);
-    const persistedUserConfig: RawKeybindingsConfig = {
-      global: { ...nextUserResolved.global },
-      stage: { ...nextUserResolved.stage },
-    };
+    const persistedUserConfig = applyKeybindingUpdate(this.userKeybindings, update);
     this.userKeybindings = persistedUserConfig;
-    this.settingsOverrides = {
-      global: {
-        ...this.settingsOverrides.global,
-        ...(tier === "global" ? { [action]: nextUserResolved.global[action as keyof ResolvedKeybindings["global"]] } : {}),
-      },
-      stage: {
-        ...this.settingsOverrides.stage,
-        ...(tier === "stage" ? { [action]: nextUserResolved.stage[action as keyof ResolvedKeybindings["stage"]] } : {}),
-      },
-    };
-
     await saveKeybindingsFile(persistedUserConfig, this.keybindingsPath);
 
-    this.resolvedKeybindings = resolveKeybindings(
-      this.userKeybindings,
-      this.deckBundle.keybindings,
-      this.optionKeybindings,
-      this.settingsOverrides,
-    );
+    this.resolvedKeybindings = this.computeResolvedKeybindings();
     this.stageController?.setKeybindings(this.resolvedKeybindings);
     return this.resolvedKeybindings;
   }
 
   async resetKeybindings(): Promise<ResolvedKeybindings> {
-    const defaults = resolveKeybindings();
-    const persistedDefaults: RawKeybindingsConfig = {
-      global: { ...defaults.global },
-      stage: { ...defaults.stage },
-    };
+    const persistedDefaults = createDefaultKeybindingsConfig();
     this.userKeybindings = persistedDefaults;
-    this.settingsOverrides = {};
     await saveKeybindingsFile(persistedDefaults, this.keybindingsPath);
 
-    this.resolvedKeybindings = resolveKeybindings(
-      this.userKeybindings,
-      this.deckBundle.keybindings,
-      this.optionKeybindings,
-    );
+    this.resolvedKeybindings = this.computeResolvedKeybindings();
     this.stageController?.setKeybindings(this.resolvedKeybindings);
     return this.resolvedKeybindings;
   }

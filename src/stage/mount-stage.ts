@@ -1,7 +1,9 @@
 import {
+  keybindingUpdateToPatch,
   matchKeybinding,
   resolveKeybindings,
   type KeybindingAction,
+  type KeybindingUpdate,
   type ResolvedKeybindings,
 } from "../keybindings/keybindings.js";
 import {
@@ -29,6 +31,7 @@ import type {
   LoadedSceneDefinition,
   MountedSceneSummary,
   MountedSessionSummary,
+  PreflightStateSnapshot,
   PresentorBridgeEnvelope,
   SceneSessionHandle,
   SceneStepDefinition,
@@ -278,6 +281,9 @@ export interface SessionHostAdapter {
   ): boolean;
   getFrameUrl?(sessionName: string, frameElement: HTMLIFrameElement): string | null;
   onSessionDidNavigate?(listener: (sessionName: string, url: string) => void): () => void;
+  onSessionLoadFailed?(
+    listener: (sessionName: string, errorDescription: string, validatedUrl?: string) => void,
+  ): () => void;
   dispose?(): void;
 }
 
@@ -291,12 +297,9 @@ export interface MountStageOptions {
   presenterViewOpen?: boolean;
   onDisengageSession?: () => void;
   onFocusHostSurface?: () => void;
+  onRunPreflight?: () => void | Promise<unknown>;
   onTogglePresenterView?: () => void;
-  onUpdateKeybinding?: (
-    tier: "global" | "stage",
-    action: KeybindingAction,
-    chords: readonly string[],
-  ) => void | Promise<void>;
+  onUpdateKeybinding?: (update: KeybindingUpdate) => void | Promise<void>;
   onResetKeybindings?: () => void | Promise<void>;
   onStateChange?: () => void;
 }
@@ -317,6 +320,7 @@ export interface MountedStageController {
   readonly scenes: ReadonlyArray<MountedSceneSummary>;
   readonly sessions: ReadonlyArray<MountedSessionSummary>;
   getSession(name: string): MountedSessionSummary | undefined;
+  setSessionHealth(name: string, healthy: boolean, healthError?: string): void;
   resetSession(name: string): void;
   syncSessions(): void;
   engageSession(sessionName: string): boolean;
@@ -354,6 +358,8 @@ interface SessionRecord {
   scriptedUrl: string;
   url: string;
   drifted: boolean;
+  healthy: boolean;
+  healthError: string | undefined;
   pendingNavigationUrl: string | null;
   readonly pendingBridgeMessages: SessionBridgeMessage[];
   readonly defaultViewport: StageDimensions;
@@ -419,6 +425,68 @@ export function toDevAuthoringError(
     message: String(err),
     sourcePath: fallbackSourcePath,
   };
+}
+
+export function syncStageSessionHealthFromPreflight(
+  stage: MountedStageController,
+  snapshot: PreflightStateSnapshot,
+): void {
+  if (snapshot.status === "passed") {
+    const crashedSvc = snapshot.services.find(
+      (svc) => !svc.running && (svc.exitCode !== 0 || svc.signal !== null),
+    );
+    if (crashedSvc) {
+      const msg = `Managed service "${crashedSvc.name}" exited unexpectedly.`;
+      if (stage.getSession(crashedSvc.name)) {
+        stage.setSessionHealth(crashedSvc.name, false, msg);
+      } else {
+        for (const sessionName of Object.keys(snapshot.readiness)) {
+          stage.setSessionHealth(sessionName, false, msg);
+        }
+      }
+      return;
+    }
+
+    for (const [sessionName, readiness] of Object.entries(snapshot.readiness)) {
+      if (readiness.ready) {
+        const existing = stage.getSession(sessionName);
+        if (existing && !existing.healthy) {
+          if (!existing.drifted) {
+            stage.resetSession(sessionName);
+          } else {
+            stage.setSessionHealth(sessionName, true);
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  if (snapshot.status === "failed") {
+    const fallbackErr = snapshot.error ?? "Preflight verification failed.";
+    let markedAny = false;
+    for (const [sessionName, readiness] of Object.entries(snapshot.readiness)) {
+      if (!readiness.ready) {
+        stage.setSessionHealth(sessionName, false, readiness.lastError ?? fallbackErr);
+        markedAny = true;
+      } else {
+        stage.setSessionHealth(sessionName, true);
+      }
+    }
+    if (!markedAny && snapshot.failureKind === "service-crash") {
+      for (const svc of snapshot.services) {
+        if (!svc.running && stage.getSession(svc.name)) {
+          stage.setSessionHealth(svc.name, false, fallbackErr);
+          markedAny = true;
+        }
+      }
+    }
+    if (!markedAny && snapshot.error) {
+      for (const session of stage.sessions) {
+        stage.setSessionHealth(session.name, false, fallbackErr);
+      }
+    }
+  }
 }
 
 function areSceneDefinitionsEqual(a: LoadedSceneDefinition, b: LoadedSceneDefinition): boolean {
@@ -602,7 +670,7 @@ export async function mountStage(
     });
   }
 
-  interface TimelineBeat {
+  interface TimelineStep {
     readonly index: number;
     readonly sceneId: string;
     readonly sceneIndex: number;
@@ -862,6 +930,21 @@ export async function mountStage(
     return generated;
   }
 
+  function setSessionHealth(name: string, healthy: boolean, healthError?: string): void {
+    const record = sessionRecords.get(name);
+    if (!record) {
+      return;
+    }
+    const normalizedError = healthy ? undefined : healthError?.trim() || "Session unhealthy";
+    if (record.healthy === healthy && record.healthError === normalizedError) {
+      return;
+    }
+    record.healthy = healthy;
+    record.healthError = normalizedError;
+    record.hostElement.setAttribute("data-healthy", healthy ? "true" : "false");
+    notifyStateChanged();
+  }
+
   function ensureSessionRecord(
     name: string,
     initialUrl: string,
@@ -878,6 +961,7 @@ export async function mountStage(
     hostEl.setAttribute("data-active", "false");
     hostEl.setAttribute("data-morph-ready", "false");
     hostEl.setAttribute("data-focused", "false");
+    hostEl.setAttribute("data-healthy", "true");
     hostEl.setAttribute("aria-hidden", "true");
     hostEl.style.visibility = "hidden";
     hostEl.style.opacity = "0";
@@ -905,6 +989,8 @@ export async function mountStage(
       scriptedUrl: initialUrl,
       url: initialUrl,
       drifted: false,
+      healthy: true,
+      healthError: undefined,
       pendingNavigationUrl: initialUrl ? normalizeSessionUrl(initialUrl) : null,
       pendingBridgeMessages: [],
       defaultViewport: { ...defaultViewport },
@@ -961,12 +1047,18 @@ export async function mountStage(
         }
       }
       record.pendingNavigationUrl = null;
+      if (!record.healthy) {
+        setSessionHealth(record.name, true);
+      }
       flushPendingBridgeMessages(record);
     });
 
-    frameEl.addEventListener("error", () => {
+    frameEl.addEventListener("error", (event) => {
       record.pendingNavigationUrl = null;
       record.pendingBridgeMessages.length = 0;
+      const errMsg =
+        (event as ErrorEvent)?.message?.trim() || "Failed to load Session frame";
+      setSessionHealth(record.name, false, errMsg);
     });
 
     sessionRecords.set(name, record);
@@ -1044,6 +1136,11 @@ export async function mountStage(
       }
     }) ?? null;
 
+  const unsubscribeSessionLoadFailure =
+    options.sessionHostAdapter?.onSessionLoadFailed?.((sessionName, errorDescription) => {
+      setSessionHealth(sessionName, false, errorDescription);
+    }) ?? null;
+
   function deliverBridgeMessageNow(
     record: SessionRecord,
     event: string,
@@ -1094,6 +1191,21 @@ export async function mountStage(
     }
   }
 
+  let deferredMoveNavigations: Map<string, string> | null = null;
+
+  function applyFrameNavigationElement(record: SessionRecord, targetUrl: string): void {
+    const handledByAdapter =
+      options.sessionHostAdapter?.navigateFrame?.(
+        record.name,
+        record.frameElement,
+        targetUrl,
+      ) ?? false;
+    if (!handledByAdapter) {
+      record.frameElement.src = targetUrl;
+    }
+    options.sessionHostAdapter?.registerFrame?.(record.name, record.frameElement);
+  }
+
   function forceNavigateSessionFrame(record: SessionRecord, targetUrl: string): void {
     const trimmed = targetUrl.trim();
     if (!trimmed) {
@@ -1102,16 +1214,11 @@ export async function mountStage(
     record.url = trimmed;
     record.pendingBridgeMessages.length = 0;
     record.pendingNavigationUrl = normalizeSessionUrl(trimmed);
-    const handledByAdapter =
-      options.sessionHostAdapter?.navigateFrame?.(
-        record.name,
-        record.frameElement,
-        trimmed,
-      ) ?? false;
-    if (!handledByAdapter) {
-      record.frameElement.src = trimmed;
+    if (deferredMoveNavigations !== null) {
+      deferredMoveNavigations.set(record.name, trimmed);
+      return;
     }
-    options.sessionHostAdapter?.registerFrame?.(record.name, record.frameElement);
+    applyFrameNavigationElement(record, trimmed);
   }
 
   function navigateSessionFrame(record: SessionRecord, targetUrl: string): void {
@@ -1316,6 +1423,8 @@ export async function mountStage(
           record.scriptedUrl = trimmed;
           if (!record.drifted) {
             navigateSessionFrame(record, trimmed);
+          } else {
+            record.drifted = normalizeSessionUrl(record.url) !== normalizeSessionUrl(trimmed);
           }
         } else {
           record.scriptedUrl = trimmed;
@@ -1500,7 +1609,143 @@ export async function mountStage(
     });
   }
 
-  const timeline: TimelineBeat[] = [];
+  const activeTransitions = new Map<EventTarget, Set<string>>();
+  const activeAnimations = new Map<EventTarget, Set<string>>();
+  let animationSyncRafId: number | null = null;
+
+  function isInternalHostTarget(target: EventTarget | null): boolean {
+    if (!target || typeof (target as Node).nodeType !== "number") {
+      return false;
+    }
+    const node = target as Node;
+    return sessionLayerEl.contains(node) || focusCueEl.contains(node);
+  }
+
+  function pruneDisconnectedAnimationTargets(): void {
+    for (const target of activeTransitions.keys()) {
+      if (typeof (target as Node).isConnected === "boolean" && !(target as Node).isConnected) {
+        activeTransitions.delete(target);
+      }
+    }
+    for (const target of activeAnimations.keys()) {
+      if (typeof (target as Node).isConnected === "boolean" && !(target as Node).isConnected) {
+        activeAnimations.delete(target);
+      }
+    }
+  }
+
+  function hasActiveStageAnimations(): boolean {
+    pruneDisconnectedAnimationTargets();
+    return activeTransitions.size > 0 || activeAnimations.size > 0;
+  }
+
+  function cancelAnimationSyncLoop(): void {
+    if (animationSyncRafId !== null) {
+      win?.cancelAnimationFrame?.(animationSyncRafId);
+      animationSyncRafId = null;
+    }
+  }
+
+  function scheduleAnimationSyncLoop(): void {
+    if (animationSyncRafId !== null || !win?.requestAnimationFrame) {
+      return;
+    }
+    const tick = (): void => {
+      animationSyncRafId = null;
+      if (!hasActiveStageAnimations()) {
+        return;
+      }
+      syncSessions();
+      if (hasActiveStageAnimations()) {
+        animationSyncRafId = win.requestAnimationFrame(tick);
+      }
+    };
+    animationSyncRafId = win.requestAnimationFrame(tick);
+  }
+
+  function onStageTransitionStart(event: Event): void {
+    if (isInternalHostTarget(event.target) || !event.target) {
+      return;
+    }
+    const prop = (event as TransitionEvent).propertyName || "__default__";
+    let bucket = activeTransitions.get(event.target);
+    if (!bucket) {
+      bucket = new Set();
+      activeTransitions.set(event.target, bucket);
+    }
+    bucket.add(prop);
+    scheduleAnimationSyncLoop();
+  }
+
+  function onStageTransitionEnd(event: Event): void {
+    if (isInternalHostTarget(event.target) || !event.target) {
+      return;
+    }
+    const prop = (event as TransitionEvent).propertyName || "__default__";
+    const bucket = activeTransitions.get(event.target);
+    if (bucket) {
+      if (prop === "__default__") {
+        activeTransitions.delete(event.target);
+      } else {
+        bucket.delete(prop);
+        bucket.delete("__default__");
+        if (bucket.size === 0) {
+          activeTransitions.delete(event.target);
+        }
+      }
+    }
+    syncSessions();
+    if (!hasActiveStageAnimations()) {
+      cancelAnimationSyncLoop();
+    }
+  }
+
+  function onStageAnimationStart(event: Event): void {
+    if (isInternalHostTarget(event.target) || !event.target) {
+      return;
+    }
+    const animName = (event as AnimationEvent).animationName || "__default__";
+    let bucket = activeAnimations.get(event.target);
+    if (!bucket) {
+      bucket = new Set();
+      activeAnimations.set(event.target, bucket);
+    }
+    bucket.add(animName);
+    scheduleAnimationSyncLoop();
+  }
+
+  function onStageAnimationEnd(event: Event): void {
+    if (isInternalHostTarget(event.target) || !event.target) {
+      return;
+    }
+    const animName = (event as AnimationEvent).animationName || "__default__";
+    const bucket = activeAnimations.get(event.target);
+    if (bucket) {
+      if (animName === "__default__") {
+        activeAnimations.delete(event.target);
+      } else {
+        bucket.delete(animName);
+        bucket.delete("__default__");
+        if (bucket.size === 0) {
+          activeAnimations.delete(event.target);
+        }
+      }
+    }
+    syncSessions();
+    if (!hasActiveStageAnimations()) {
+      cancelAnimationSyncLoop();
+    }
+  }
+
+  stageEl.addEventListener("transitionrun", onStageTransitionStart);
+  stageEl.addEventListener("transitionstart", onStageTransitionStart);
+  stageEl.addEventListener("transitionend", onStageTransitionEnd);
+  stageEl.addEventListener("transitioncancel", onStageTransitionEnd);
+  stageEl.addEventListener("animationstart", onStageAnimationStart);
+  stageEl.addEventListener("animationend", onStageAnimationEnd);
+  stageEl.addEventListener("animationcancel", onStageAnimationEnd);
+
+  const timeline: TimelineStep[] = [];
   function rebuildTimeline(): void {
     timeline.length = 0;
     for (let sceneIdx = 0; sceneIdx < sceneRecords.length; sceneIdx++) {
@@ -1568,7 +1813,7 @@ export async function mountStage(
     }
   }
 
-  const beatCanonicalSnapshots = new Map<number, Map<string, SessionCanonicalSnapshot>>();
+  const stepCanonicalSnapshots = new Map<number, Map<string, SessionCanonicalSnapshot>>();
 
   function captureCanonicalSnapshot(): Map<string, SessionCanonicalSnapshot> {
     const snap = new Map<string, SessionCanonicalSnapshot>();
@@ -1582,23 +1827,23 @@ export async function mountStage(
     return snap;
   }
 
-  beatCanonicalSnapshots.set(0, captureCanonicalSnapshot());
+  stepCanonicalSnapshots.set(0, captureCanonicalSnapshot());
 
-  function runBeatEnter(targetBeatIndex: number, instant: boolean): void {
-    const beat = timeline[targetBeatIndex]!;
-    const enteringNewScene = beat.sceneIndex !== activeIndex;
+  function runStepEnter(targetStepIndex: number, instant: boolean): void {
+    const step = timeline[targetStepIndex]!;
+    const enteringNewScene = step.sceneIndex !== activeIndex;
     if (enteringNewScene) {
-      activeIndex = beat.sceneIndex;
-      const enteredSceneEl = sceneRecords[beat.sceneIndex]?.element;
+      activeIndex = step.sceneIndex;
+      const enteredSceneEl = sceneRecords[step.sceneIndex]?.element;
       if (enteredSceneEl) {
         applySceneEntrySlotOverrides(enteredSceneEl);
       }
     }
-    const rec = sceneRecords[beat.sceneIndex];
+    const rec = sceneRecords[step.sceneIndex];
     if (rec) {
-      rec.activeStepIndex = beat.sceneStepIndex;
+      rec.activeStepIndex = step.sceneStepIndex;
     }
-    currentStepIndex = targetBeatIndex;
+    currentStepIndex = targetStepIndex;
     stageEl.setAttribute("data-step-index", String(currentStepIndex));
     syncSceneAttributes();
 
@@ -1606,52 +1851,63 @@ export async function mountStage(
       syncSessions();
     }
 
-    if (beat.definition?.enter) {
+    if (step.definition?.enter) {
       activeHookDirection = "enter";
       try {
-        beat.definition.enter({ instant });
+        step.definition.enter({ instant });
       } finally {
         activeHookDirection = null;
       }
     }
     syncSessions();
-    beatCanonicalSnapshots.set(targetBeatIndex, captureCanonicalSnapshot());
+    stepCanonicalSnapshots.set(targetStepIndex, captureCanonicalSnapshot());
   }
 
-  function runBeatBack(leavingBeatIndex: number, instant: boolean): void {
-    const leavingBeat = timeline[leavingBeatIndex]!;
-    const prevBeat = timeline[leavingBeatIndex - 1]!;
+  function runStepBack(leavingStepIndex: number, instant: boolean): void {
+    const leavingStep = timeline[leavingStepIndex]!;
+    const prevStep = timeline[leavingStepIndex - 1]!;
+
+    const preBackState = new Map<
+      string,
+      { readonly wasDrifted: boolean; readonly leavingScriptedUrl: string }
+    >();
+    for (const [name, record] of sessionRecords.entries()) {
+      preBackState.set(name, {
+        wasDrifted: record.drifted,
+        leavingScriptedUrl: record.scriptedUrl,
+      });
+    }
 
     backExplicitlyNavigated.clear();
     backExplicitlySetViewport.clear();
 
-    if (leavingBeat.definition?.back) {
+    if (leavingStep.definition?.back) {
       activeHookDirection = "back";
       try {
-        leavingBeat.definition.back({ instant });
+        leavingStep.definition.back({ instant });
       } finally {
         activeHookDirection = null;
       }
     }
 
-    if (leavingBeat.sceneIndex === prevBeat.sceneIndex) {
-      const rec = sceneRecords[leavingBeat.sceneIndex];
+    if (leavingStep.sceneIndex === prevStep.sceneIndex) {
+      const rec = sceneRecords[leavingStep.sceneIndex];
       if (rec) {
-        rec.activeStepIndex = prevBeat.sceneStepIndex;
+        rec.activeStepIndex = prevStep.sceneStepIndex;
       }
     } else {
-      const leavingRec = sceneRecords[leavingBeat.sceneIndex];
+      const leavingRec = sceneRecords[leavingStep.sceneIndex];
       if (leavingRec) {
         leavingRec.activeStepIndex = 0;
       }
-      activeIndex = prevBeat.sceneIndex;
-      const prevRec = sceneRecords[prevBeat.sceneIndex];
+      activeIndex = prevStep.sceneIndex;
+      const prevRec = sceneRecords[prevStep.sceneIndex];
       if (prevRec) {
-        prevRec.activeStepIndex = prevBeat.sceneStepIndex;
+        prevRec.activeStepIndex = prevStep.sceneStepIndex;
       }
     }
 
-    const prevSnapMap = beatCanonicalSnapshots.get(prevBeat.index);
+    const prevSnapMap = stepCanonicalSnapshots.get(prevStep.index);
     if (prevSnapMap) {
       for (const [name, record] of sessionRecords.entries()) {
         const prevSnap = prevSnapMap.get(name);
@@ -1659,7 +1915,25 @@ export async function mountStage(
           continue;
         }
         if (!backExplicitlyNavigated.has(name)) {
+          const pre = preBackState.get(name);
+          const wasDrifted = pre?.wasDrifted ?? record.drifted;
+          const leavingScriptedUrl = pre?.leavingScriptedUrl ?? record.scriptedUrl;
           record.scriptedUrl = prevSnap.scriptedUrl;
+          if (
+            normalizeSessionUrl(prevSnap.scriptedUrl) !==
+            normalizeSessionUrl(leavingScriptedUrl)
+          ) {
+            if (!wasDrifted) {
+              record.drifted = false;
+              navigateSessionFrame(record, prevSnap.scriptedUrl);
+            } else {
+              record.drifted =
+                normalizeSessionUrl(record.url) !== normalizeSessionUrl(prevSnap.scriptedUrl);
+            }
+          } else if (wasDrifted) {
+            record.drifted =
+              normalizeSessionUrl(record.url) !== normalizeSessionUrl(prevSnap.scriptedUrl);
+          }
         }
         if (!backExplicitlySetViewport.has(name)) {
           record.stepViewport = prevSnap.stepViewport ? { ...prevSnap.stepViewport } : null;
@@ -1668,7 +1942,7 @@ export async function mountStage(
       }
     }
 
-    currentStepIndex = prevBeat.index;
+    currentStepIndex = prevStep.index;
     stageEl.setAttribute("data-step-index", String(currentStepIndex));
     syncSceneAttributes();
     syncSessions();
@@ -1696,13 +1970,42 @@ export async function mountStage(
       setTransitionSuppression(false);
     }
 
-    if (clampedTarget > startStep) {
-      for (let i = startStep + 1; i <= clampedTarget; i++) {
-        runBeatEnter(i, instant);
+    const initialUrlsBeforeMove = new Map<string, string>();
+    const batchNavigations = distance > 1 ? new Map<string, string>() : null;
+    if (batchNavigations) {
+      for (const [name, record] of sessionRecords.entries()) {
+        initialUrlsBeforeMove.set(name, record.url);
       }
-    } else {
-      for (let i = startStep; i > clampedTarget; i--) {
-        runBeatBack(i, instant);
+      deferredMoveNavigations = batchNavigations;
+    }
+
+    try {
+      if (clampedTarget > startStep) {
+        for (let i = startStep + 1; i <= clampedTarget; i++) {
+          runStepEnter(i, instant);
+        }
+      } else {
+        for (let i = startStep; i > clampedTarget; i--) {
+          runStepBack(i, instant);
+        }
+      }
+    } finally {
+      deferredMoveNavigations = null;
+    }
+
+    if (batchNavigations) {
+      for (const [name, targetUrl] of batchNavigations.entries()) {
+        const record = sessionRecords.get(name);
+        if (!record) {
+          continue;
+        }
+        const initialUrl = initialUrlsBeforeMove.get(name) ?? "";
+        if (normalizeSessionUrl(targetUrl) !== normalizeSessionUrl(initialUrl)) {
+          applyFrameNavigationElement(record, targetUrl);
+        } else {
+          record.pendingNavigationUrl = null;
+          flushPendingBridgeMessages(record);
+        }
       }
     }
 
@@ -1726,19 +2029,24 @@ export async function mountStage(
       throw new Error(`Unknown Session "${name}".`);
     }
 
-    const snap = beatCanonicalSnapshots.get(currentStepIndex)?.get(name);
+    const snap = stepCanonicalSnapshots.get(currentStepIndex)?.get(name);
     const canonicalUrl = snap ? snap.scriptedUrl : record.initialUrl;
     const canonicalStepVp = snap?.stepViewport ? { ...snap.stepViewport } : null;
     const canonicalEffectiveVp = snap
       ? { ...snap.effectiveViewport }
       : { ...record.defaultViewport };
 
+    const wasHealthy = record.healthy;
     const shouldReloadUrl =
+      !wasHealthy ||
       record.drifted ||
       normalizeSessionUrl(record.url) !== normalizeSessionUrl(canonicalUrl);
 
     record.scriptedUrl = canonicalUrl;
     record.drifted = false;
+    record.healthy = true;
+    record.healthError = undefined;
+    record.hostElement.setAttribute("data-healthy", "true");
     record.stepViewport = canonicalStepVp;
     record.viewport = canonicalEffectiveVp;
 
@@ -1780,14 +2088,14 @@ export async function mountStage(
 
   function buildBookmarks(): BookmarkSummary[] {
     const result: BookmarkSummary[] = [];
-    for (const beat of timeline) {
-      if (beat.bookmark) {
+    for (const step of timeline) {
+      if (step.bookmark) {
         result.push({
-          name: beat.bookmark,
-          stepIndex: beat.index,
-          sceneId: beat.sceneId,
-          sceneIndex: beat.sceneIndex,
-          sceneStepIndex: beat.sceneStepIndex,
+          name: step.bookmark,
+          stepIndex: step.index,
+          sceneId: step.sceneId,
+          sceneIndex: step.sceneIndex,
+          sceneStepIndex: step.sceneStepIndex,
         });
       }
     }
@@ -1795,7 +2103,7 @@ export async function mountStage(
   }
 
   function nextBookmark(): boolean {
-    const next = timeline.find((beat) => beat.bookmark && beat.index > currentStepIndex);
+    const next = timeline.find((step) => step.bookmark && step.index > currentStepIndex);
     if (!next) {
       return false;
     }
@@ -1810,10 +2118,10 @@ export async function mountStage(
 
   function prevBookmark(): boolean {
     for (let i = currentStepIndex - 1; i >= 0; i--) {
-      const beat = timeline[i]!;
-      if (beat.bookmark) {
+      const step = timeline[i]!;
+      if (step.bookmark) {
         const prevStep = currentStepIndex;
-        const moved = moveTimeline(beat.index, { forceInstant: true });
+        const moved = moveTimeline(step.index, { forceInstant: true });
         if (moved) {
           undoStack.push({ stepIndex: prevStep, viaJump: true });
           notifyStateChanged();
@@ -1825,7 +2133,7 @@ export async function mountStage(
   }
 
   function jumpToBookmark(bookmarkName: string): boolean {
-    const target = timeline.find((beat) => beat.bookmark === bookmarkName);
+    const target = timeline.find((step) => step.bookmark === bookmarkName);
     if (!target) {
       throw new Error(`Unknown Bookmark "${bookmarkName}".`);
     }
@@ -1842,22 +2150,22 @@ export async function mountStage(
   }
 
   function jumpToScene(sceneIdOrIndex: string | number): boolean {
-    const targetBeat =
+    const targetStep =
       typeof sceneIdOrIndex === "number"
         ? timeline.find(
-            (beat) => beat.sceneIndex === sceneIdOrIndex && beat.sceneStepIndex === 0,
+            (step) => step.sceneIndex === sceneIdOrIndex && step.sceneStepIndex === 0,
           )
         : timeline.find(
-            (beat) => beat.sceneId === sceneIdOrIndex && beat.sceneStepIndex === 0,
+            (step) => step.sceneId === sceneIdOrIndex && step.sceneStepIndex === 0,
           );
-    if (!targetBeat) {
+    if (!targetStep) {
       throw new Error(`Unknown Scene "${String(sceneIdOrIndex)}".`);
     }
-    if (targetBeat.index === currentStepIndex) {
+    if (targetStep.index === currentStepIndex) {
       return false;
     }
     const prevStep = currentStepIndex;
-    const moved = moveTimeline(targetBeat.index, { forceInstant: true });
+    const moved = moveTimeline(targetStep.index, { forceInstant: true });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: true });
       notifyStateChanged();
@@ -2193,10 +2501,10 @@ export async function mountStage(
     rebuildTimeline();
 
     const activeSceneStep = sceneRecords[activeIndex]?.activeStepIndex ?? 0;
-    const matchedBeat = timeline.find(
-      (beat) => beat.sceneIndex === activeIndex && beat.sceneStepIndex === activeSceneStep,
+    const matchedStep = timeline.find(
+      (step) => step.sceneIndex === activeIndex && step.sceneStepIndex === activeSceneStep,
     );
-    currentStepIndex = matchedBeat ? matchedBeat.index : 0;
+    currentStepIndex = matchedStep ? matchedStep.index : 0;
     stageEl.setAttribute("data-step-index", String(currentStepIndex));
 
     for (let u = undoStack.length - 1; u >= 0; u--) {
@@ -2213,7 +2521,7 @@ export async function mountStage(
     applyLayout(currentViewport);
     observeSlotResizes();
     syncSessions();
-    beatCanonicalSnapshots.set(currentStepIndex, captureCanonicalSnapshot());
+    stepCanonicalSnapshots.set(currentStepIndex, captureCanonicalSnapshot());
     setDevError(null);
     notifyStateChanged();
 
@@ -2251,6 +2559,8 @@ export async function mountStage(
       scriptedUrl: record.scriptedUrl,
       url: record.url,
       drifted: record.drifted,
+      healthy: record.healthy,
+      ...(record.healthError !== undefined ? { healthError: record.healthError } : {}),
       defaultViewport: { ...record.defaultViewport },
       viewport: { ...record.viewport },
       visible: record.visible,
@@ -2281,6 +2591,7 @@ export async function mountStage(
                 : { owner: "stage", sessionName: null },
             keybindings: resolvedKeybindings,
             presenterViewOpen,
+            devMode: Boolean(options.devMode),
           };
         },
         onJumpToScene(sceneIdx) {
@@ -2295,6 +2606,10 @@ export async function mountStage(
         onDisengageSession() {
           disengageSession();
         },
+        onRunPreflight:
+          options.devMode && options.onRunPreflight
+            ? () => options.onRunPreflight?.()
+            : undefined,
         onTogglePresenterView() {
           if (options.onTogglePresenterView) {
             options.onTogglePresenterView();
@@ -2302,15 +2617,13 @@ export async function mountStage(
             setPresenterViewOpen(!presenterViewOpen);
           }
         },
-        async onUpdateKeybinding(tier, action, chords) {
+        async onUpdateKeybinding(update) {
           if (options.onUpdateKeybinding) {
-            await options.onUpdateKeybinding(tier, action, chords);
+            await options.onUpdateKeybinding(update);
           } else {
-            const patch =
-              tier === "global"
-                ? { global: { [action]: chords } }
-                : { stage: { [action]: chords } };
-            setKeybindings(resolveKeybindings(resolvedKeybindings, patch));
+            setKeybindings(
+              resolveKeybindings(resolvedKeybindings, keybindingUpdateToPatch(update)),
+            );
           }
         },
         async onResetKeybindings() {
@@ -2328,15 +2641,15 @@ export async function mountStage(
     );
   };
 
-  function toStepSummary(beat: TimelineBeat): StageStepSummary {
+  function toStepSummary(step: TimelineStep): StageStepSummary {
     return {
-      index: beat.index,
-      sceneId: beat.sceneId,
-      sceneIndex: beat.sceneIndex,
-      sceneStepIndex: beat.sceneStepIndex,
-      bookmark: beat.bookmark,
-      title: beat.title,
-      notes: beat.notes,
+      index: step.index,
+      sceneId: step.sceneId,
+      sceneIndex: step.sceneIndex,
+      sceneStepIndex: step.sceneStepIndex,
+      bookmark: step.bookmark,
+      title: step.title,
+      notes: step.notes,
     };
   }
 
@@ -2392,6 +2705,7 @@ export async function mountStage(
       const record = sessionRecords.get(name);
       return record ? toMountedSessionSummary(record) : undefined;
     },
+    setSessionHealth,
     resetSession,
     syncSessions,
     engageSession,
@@ -2444,11 +2758,22 @@ export async function mountStage(
     undo,
     destroy() {
       cancelPendingUnsuppress();
+      cancelAnimationSyncLoop();
+      activeTransitions.clear();
+      activeAnimations.clear();
+      stageEl.removeEventListener("transitionrun", onStageTransitionStart);
+      stageEl.removeEventListener("transitionstart", onStageTransitionStart);
+      stageEl.removeEventListener("transitionend", onStageTransitionEnd);
+      stageEl.removeEventListener("transitioncancel", onStageTransitionEnd);
+      stageEl.removeEventListener("animationstart", onStageAnimationStart);
+      stageEl.removeEventListener("animationend", onStageAnimationEnd);
+      stageEl.removeEventListener("animationcancel", onStageAnimationEnd);
       mountedPalette?.destroy();
       mountedPalette = null;
       slotResizeObserver?.disconnect();
       sceneMutationObserver?.disconnect();
       unsubscribeSessionNavigation?.();
+      unsubscribeSessionLoadFailure?.();
       options.sessionHostAdapter?.dispose?.();
       win?.removeEventListener("keydown", onKeyDown);
       win?.removeEventListener("blur", checkActiveFrameFocus);

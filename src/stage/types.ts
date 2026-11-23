@@ -218,6 +218,8 @@ export interface MountedSessionSummary {
   readonly scriptedUrl: string;
   readonly url: string;
   readonly drifted: boolean;
+  readonly healthy: boolean;
+  readonly healthError?: string;
   readonly defaultViewport: StageDimensions;
   readonly viewport: StageDimensions;
   readonly visible: boolean;

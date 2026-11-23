@@ -34,6 +34,9 @@ async function main(): Promise<void> {
   if (parsed.keybindingsPath) {
     spawnArgs.push("--keybindings", parsed.keybindingsPath);
   }
+  if (parsed.runPreflight) {
+    spawnArgs.push("--preflight");
+  }
 
   const child = spawn(electronExec, spawnArgs, { stdio: "inherit" });
 

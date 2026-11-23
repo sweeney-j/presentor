@@ -230,7 +230,8 @@ const PRESENTER_VIEW_CSS = `
   border: 1px solid #1e293b;
 }
 
-.presentor-pv-session-card[data-drifted="true"] {
+.presentor-pv-session-card[data-drifted="true"],
+.presentor-pv-session-card[data-healthy="false"] {
   border-color: #f87171;
   background: rgba(127, 29, 29, 0.28);
 }
@@ -245,6 +246,7 @@ const PRESENTER_VIEW_CSS = `
 .presentor-pv-badges {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -262,7 +264,13 @@ const PRESENTER_VIEW_CSS = `
   color: #e0f2fe;
 }
 
-.presentor-pv-pill[data-tone="drifted"] {
+.presentor-pv-pill[data-tone="healthy"] {
+  background: rgba(6, 95, 70, 0.55);
+  color: #a7f3d0;
+}
+
+.presentor-pv-pill[data-tone="drifted"],
+.presentor-pv-pill[data-tone="unhealthy"] {
   background: #991b1b;
   color: #fecaca;
 }
@@ -273,6 +281,13 @@ const PRESENTER_VIEW_CSS = `
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   word-break: break-all;
 }
+
+.presentor-pv-session-error {
+  font-size: 11px;
+  color: #fecaca;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-word;
+}
 `;
 
 export interface PresenterSessionStatus {
@@ -280,6 +295,8 @@ export interface PresenterSessionStatus {
   readonly url: string;
   readonly scriptedUrl: string;
   readonly drifted: boolean;
+  readonly healthy: boolean;
+  readonly healthError?: string;
   readonly visible: boolean;
   readonly focused: boolean;
   readonly viewport: StageDimensions;
@@ -394,6 +411,8 @@ export function buildPresenterStateSnapshot(
       url: s.url,
       scriptedUrl: s.scriptedUrl,
       drifted: s.drifted,
+      healthy: s.healthy,
+      ...(s.healthError !== undefined ? { healthError: s.healthError } : {}),
       visible: s.visible,
       focused: s.focused,
       viewport: { ...s.viewport },
@@ -794,11 +813,13 @@ export function mountPresenterView(options: MountPresenterViewOptions): MountedP
       sessionListEl.appendChild(emptySess);
     } else {
       for (const s of state.sessions) {
+        const isHealthy = s.healthy !== false;
         const cardEl = doc.createElement("div");
         cardEl.className = "presentor-pv-session-card";
         cardEl.setAttribute("data-presenter-session", s.name);
         cardEl.setAttribute("data-focused", s.focused ? "true" : "false");
         cardEl.setAttribute("data-drifted", s.drifted ? "true" : "false");
+        cardEl.setAttribute("data-healthy", isHealthy ? "true" : "false");
         cardEl.setAttribute("data-visible", s.visible ? "true" : "false");
 
         const hdrEl = doc.createElement("div");
@@ -809,6 +830,18 @@ export function mountPresenterView(options: MountPresenterViewOptions): MountedP
 
         const badgesWrap = doc.createElement("div");
         badgesWrap.className = "presentor-pv-badges";
+
+        const healthPill = doc.createElement("span");
+        healthPill.className = "presentor-pv-pill";
+        healthPill.setAttribute("data-presenter-session-health", s.name);
+        if (isHealthy) {
+          healthPill.setAttribute("data-tone", "healthy");
+          healthPill.textContent = "Healthy";
+        } else {
+          healthPill.setAttribute("data-tone", "unhealthy");
+          healthPill.textContent = "Unhealthy";
+        }
+        badgesWrap.appendChild(healthPill);
 
         const visPill = doc.createElement("span");
         visPill.className = "presentor-pv-pill";
@@ -838,7 +871,7 @@ export function mountPresenterView(options: MountPresenterViewOptions): MountedP
         const resetSessionBtn = doc.createElement("button");
         resetSessionBtn.type = "button";
         resetSessionBtn.className = "presentor-pv-btn";
-        if (s.drifted) {
+        if (s.drifted || !isHealthy) {
           resetSessionBtn.setAttribute("data-variant", "danger");
         }
         resetSessionBtn.setAttribute("data-presenter-reset-session", s.name);
@@ -859,6 +892,13 @@ export function mountPresenterView(options: MountPresenterViewOptions): MountedP
 
         cardEl.appendChild(hdrEl);
         cardEl.appendChild(urlInfoEl);
+        if (!isHealthy && s.healthError) {
+          const errEl = doc.createElement("div");
+          errEl.className = "presentor-pv-session-error";
+          errEl.setAttribute("data-presenter-session-error", s.name);
+          errEl.textContent = s.healthError;
+          cardEl.appendChild(errEl);
+        }
         sessionListEl.appendChild(cardEl);
       }
     }

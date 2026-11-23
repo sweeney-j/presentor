@@ -6,6 +6,7 @@ import {
   normalizeKeyboardEventChord,
   type GlobalKeyAction,
   type KeybindingAction,
+  type KeybindingUpdate,
   type ResolvedKeybindings,
   type StageKeyAction,
 } from "../keybindings/keybindings.js";
@@ -256,6 +257,7 @@ export type PaletteCommandKind =
   | "bookmark"
   | "reset-session"
   | "disengage-session"
+  | "run-preflight"
   | "presenter-view"
   | "settings";
 
@@ -293,6 +295,7 @@ export interface CommandPaletteContextSnapshot {
   readonly focus: FocusState;
   readonly keybindings: ResolvedKeybindings;
   readonly presenterViewOpen: boolean;
+  readonly devMode?: boolean;
 }
 
 export interface CommandPaletteCallbacks {
@@ -301,12 +304,9 @@ export interface CommandPaletteCallbacks {
   onJumpToBookmark(bookmarkName: string): void;
   onResetSession(sessionName: string): void;
   onDisengageSession(): void;
+  onRunPreflight?(): void | Promise<unknown>;
   onTogglePresenterView(): void;
-  onUpdateKeybinding(
-    tier: "global" | "stage",
-    action: KeybindingAction,
-    chords: readonly string[],
-  ): void | Promise<void>;
+  onUpdateKeybinding(update: KeybindingUpdate): void | Promise<void>;
   onResetKeybindings?(): void | Promise<void>;
   onClose(): void;
 }
@@ -336,6 +336,19 @@ function parseChordsListFromInput(raw: string): string[] {
   return normalized;
 }
 
+type KeybindingTarget =
+  | { readonly tier: "global"; readonly action: GlobalKeyAction }
+  | { readonly tier: "stage"; readonly action: StageKeyAction };
+
+function buildKeybindingUpdate(
+  target: KeybindingTarget,
+  chords: readonly string[],
+): KeybindingUpdate {
+  return target.tier === "global"
+    ? { tier: "global", action: target.action, chords }
+    : { tier: "stage", action: target.action, chords };
+}
+
 export function mountCommandPalette(
   hostViewport: HTMLElement,
   callbacks: CommandPaletteCallbacks,
@@ -345,7 +358,7 @@ export function mountCommandPalette(
   let viewMode: PaletteViewMode = initialMode;
   let query = "";
   let selectedIndex = 0;
-  let recordingTarget: { tier: "global" | "stage"; action: KeybindingAction } | null = null;
+  let recordingTarget: KeybindingTarget | null = null;
   let currentCommands: PaletteCommandDescriptor[] = [];
 
   const backdropEl = doc.createElement("div");
@@ -525,7 +538,23 @@ export function mountCommandPalette(
       }
     }
 
-    // 6. Open / Close Secondary Presenter View Window
+    // 6. Manual Preflight trigger in authoring dev mode
+    if (snap.devMode && callbacks.onRunPreflight) {
+      items.push({
+        id: "preflight:run",
+        kind: "run-preflight",
+        label: "Run Preflight",
+        subtitle: "Execute Preflight checks, managed services & Session readiness",
+        badge: "Preflight",
+        searchText: "run preflight re-run retry verify services readiness check",
+        execute: () => {
+          void callbacks.onRunPreflight?.();
+          callbacks.onClose();
+        },
+      });
+    }
+
+    // 7. Open / Close Secondary Presenter View Window
     items.push({
       id: "presenter-view:toggle",
       kind: "presenter-view",
@@ -661,12 +690,23 @@ export function mountCommandPalette(
     });
   }
 
+  type SettingsSectionSpec =
+    | {
+        readonly tier: "global";
+        readonly headingText: string;
+        readonly actions: ReadonlyArray<GlobalKeyAction>;
+      }
+    | {
+        readonly tier: "stage";
+        readonly headingText: string;
+        readonly actions: ReadonlyArray<StageKeyAction>;
+      };
+
   function renderSettingsSection(
-    tier: "global" | "stage",
-    headingText: string,
-    actions: ReadonlyArray<GlobalKeyAction | StageKeyAction>,
+    section: SettingsSectionSpec,
     snap: CommandPaletteContextSnapshot,
   ): HTMLElement {
+    const { tier, headingText } = section;
     const secEl = doc.createElement("section");
     secEl.className = "presentor-settings-section";
     secEl.setAttribute("data-settings-tier", tier);
@@ -676,18 +716,24 @@ export function mountCommandPalette(
     hEl.textContent = headingText;
     secEl.appendChild(hEl);
 
-    for (const action of actions) {
+    const targets: KeybindingTarget[] =
+      section.tier === "global"
+        ? section.actions.map((action) => ({ tier: "global", action }))
+        : section.actions.map((action) => ({ tier: "stage", action }));
+
+    for (const target of targets) {
+      const { action } = target;
       const boundChords =
-        tier === "global"
-          ? snap.keybindings.global[action as GlobalKeyAction]
-          : snap.keybindings.stage[action as StageKeyAction];
+        target.tier === "global"
+          ? snap.keybindings.global[target.action]
+          : snap.keybindings.stage[target.action];
       const isRecording =
-        recordingTarget?.tier === tier && recordingTarget?.action === action;
+        recordingTarget?.tier === target.tier && recordingTarget?.action === action;
 
       const rowEl = doc.createElement("div");
       rowEl.className = "presentor-settings-row";
       rowEl.setAttribute("data-keybinding-row", action);
-      rowEl.setAttribute("data-keybinding-tier", tier);
+      rowEl.setAttribute("data-keybinding-tier", target.tier);
       rowEl.setAttribute("data-recording", isRecording ? "true" : "false");
 
       const labelWrap = doc.createElement("div");
@@ -696,7 +742,7 @@ export function mountCommandPalette(
       strongEl.textContent = ACTION_LABELS[action];
       const codeEl = doc.createElement("span");
       codeEl.setAttribute("data-keybinding-chords", action);
-      codeEl.textContent = `${tier}.${action} · ${boundChords.join(", ") || "Unbound"}`;
+      codeEl.textContent = `${target.tier}.${action} · ${boundChords.join(", ") || "Unbound"}`;
       labelWrap.appendChild(strongEl);
       labelWrap.appendChild(codeEl);
 
@@ -713,7 +759,9 @@ export function mountCommandPalette(
       const saveRow = (): void => {
         const parsed = parseChordsListFromInput(chordInput.value);
         recordingTarget = null;
-        void Promise.resolve(callbacks.onUpdateKeybinding(tier, action, parsed)).then(() => {
+        void Promise.resolve(
+          callbacks.onUpdateKeybinding(buildKeybindingUpdate(target, parsed)),
+        ).then(() => {
           if (backdropEl.isConnected) {
             render();
           }
@@ -763,7 +811,7 @@ export function mountCommandPalette(
         if (isRecording) {
           recordingTarget = null;
         } else {
-          recordingTarget = { tier, action };
+          recordingTarget = target;
         }
         render();
       });
@@ -785,17 +833,21 @@ export function mountCommandPalette(
     settingsBodyEl.innerHTML = "";
     settingsBodyEl.appendChild(
       renderSettingsSection(
-        "global",
-        "Global Shortcuts (Active even during Session Focus)",
-        GLOBAL_KEY_ACTIONS,
+        {
+          tier: "global",
+          headingText: "Global Shortcuts (Active even during Session Focus)",
+          actions: GLOBAL_KEY_ACTIONS,
+        },
         snap,
       ),
     );
     settingsBodyEl.appendChild(
       renderSettingsSection(
-        "stage",
-        "Stage Shortcuts (Active during Stage Focus)",
-        STAGE_KEY_ACTIONS,
+        {
+          tier: "stage",
+          headingText: "Stage Shortcuts (Active during Stage Focus)",
+          actions: STAGE_KEY_ACTIONS,
+        },
         snap,
       ),
     );
@@ -851,15 +903,15 @@ export function mountCommandPalette(
       if (recordedChord) {
         event.preventDefault();
         event.stopPropagation();
-        const { tier, action } = recordingTarget;
+        const target = recordingTarget;
         recordingTarget = null;
-        void Promise.resolve(callbacks.onUpdateKeybinding(tier, action, [recordedChord])).then(
-          () => {
-            if (backdropEl.isConnected) {
-              renderSettingsView();
-            }
-          },
-        );
+        void Promise.resolve(
+          callbacks.onUpdateKeybinding(buildKeybindingUpdate(target, [recordedChord])),
+        ).then(() => {
+          if (backdropEl.isConnected) {
+            renderSettingsView();
+          }
+        });
         return true;
       }
       return true;

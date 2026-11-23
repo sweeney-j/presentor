@@ -31,4 +31,33 @@ describe("presentor CLI argument resolution", () => {
       deckDir: "/tmp/my-deck",
     });
   });
+
+  it("supports `--preflight` and `--run-preflight` flags on `presentor dev`", () => {
+    expect(parseCliArgs(["dev", "--preflight", "./demos/keynote"], "/workspace")).toEqual({
+      mode: "dev",
+      deckDir: path.resolve("/workspace", "./demos/keynote"),
+      runPreflight: true,
+    });
+    expect(parseCliArgs(["dev", "./demos/keynote", "--run-preflight"], "/workspace")).toEqual({
+      mode: "dev",
+      deckDir: path.resolve("/workspace", "./demos/keynote"),
+      runPreflight: true,
+    });
+  });
+
+  it("throws without `<deck-dir>` in CLI mode, while allowing missing `<deck-dir>` when `allowMissingDeckDir: true` is passed for Electron desktop app launch", () => {
+    expect(() => parseCliArgs([], "/workspace")).toThrow(/Usage: presentor \[dev\] <deck-dir>/);
+    expect(
+      parseCliArgs(["dist/electron/main.js"], "/workspace", { allowMissingDeckDir: true }),
+    ).toEqual({
+      mode: "present",
+    });
+    expect(
+      parseCliArgs(["dist/electron/main.js", "--mode", "dev"], "/workspace", {
+        allowMissingDeckDir: true,
+      }),
+    ).toEqual({
+      mode: "dev",
+    });
+  });
 });

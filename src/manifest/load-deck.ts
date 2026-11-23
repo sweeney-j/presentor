@@ -16,7 +16,11 @@ import type {
   SessionDefinition,
   StageDimensions,
 } from "../stage/types.js";
-import { extractSceneAssetsFromHtml, splitHtmlIntoSceneBlocks } from "./parse-scene-html.js";
+import {
+  extractInlineSessionSlots,
+  extractSceneAssetsFromHtml,
+  splitHtmlIntoSceneBlocks,
+} from "./parse-scene-html.js";
 
 const DEFAULT_STAGE_DIMENSIONS: StageDimensions = {
   width: 1920,
@@ -322,6 +326,8 @@ export async function loadDeckFromDirectory(
 
   const stage = resolveStageDimensions(manifest);
   const sessions = resolveSessionDefinitions(manifest);
+  const declaredSessionNames = new Set(Object.keys(sessions));
+  const inlineDiscovered = new Map<string, { src: string; viewport?: string }>();
   const preflight = resolvePreflightDefinition(manifest);
   const rawScenes = manifest.scenes ?? [];
   const scenes: LoadedSceneDefinition[] = [];
@@ -401,6 +407,33 @@ export async function loadDeckFromDirectory(
         styles: resolvedStyles,
         scripts: resolvedScripts,
       });
+
+      for (const slot of extractInlineSessionSlots(extracted.cleanHtml)) {
+        if (declaredSessionNames.has(slot.name)) {
+          continue;
+        }
+        const existing = inlineDiscovered.get(slot.name);
+        if (!existing) {
+          inlineDiscovered.set(slot.name, { src: slot.src, viewport: slot.viewport });
+        } else {
+          if (!existing.src && slot.src) {
+            existing.src = slot.src;
+          }
+          if (!existing.viewport && slot.viewport) {
+            existing.viewport = slot.viewport;
+          }
+        }
+      }
+    }
+  }
+
+  for (const [name, info] of inlineDiscovered.entries()) {
+    if (info.src) {
+      sessions[name] = {
+        name,
+        url: info.src,
+        viewport: parseSessionViewport(info.viewport, DEFAULT_DESKTOP_SESSION_VIEWPORT),
+      };
     }
   }
 
