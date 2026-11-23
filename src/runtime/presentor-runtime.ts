@@ -1,13 +1,20 @@
 import type { LaunchMode } from "../cli-args.js";
+import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import { mountPreflightGateView, type PreflightGateView } from "../preflight/preflight-gate-view.js";
 import {
   createPreflightController,
   type PreflightController,
 } from "../preflight/preflight-runner.js";
-import { computeStageLayout, mountStage, type MountedStageController } from "../stage/mount-stage.js";
+import {
+  computeStageLayout,
+  mountStage,
+  toDevAuthoringError,
+  type MountedStageController,
+} from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
+  DevAuthoringError,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
@@ -28,6 +35,7 @@ export interface PresentorRuntimeOptions {
   preflightTimeoutMs?: number;
   preflightIntervalMs?: number;
   onPreflightUpdate?: (state: PreflightStateSnapshot) => void;
+  onDevError?: (error: DevAuthoringError | null) => void;
 }
 
 export interface DeckSummary {
@@ -104,11 +112,14 @@ function parseKeyChordInit(chord: string): KeyboardEventInit {
 }
 
 export class PresentorRuntime {
-  private readonly deckBundle: LoadedDeckBundle;
+  private deckBundle: LoadedDeckBundle;
   private readonly hostContainer: HTMLElement;
   private readonly ownedContainer: HTMLElement | null;
   private readonly launchMode: LaunchMode;
   private readonly preflightController: PreflightController;
+  private readonly runtimeOptions: PresentorRuntimeOptions;
+  private deckWatcher: DeckWatcher | null = null;
+  private pendingDevError: DevAuthoringError | null = null;
   private currentViewport: StageDimensions;
   private stageController: MountedStageController | null = null;
   private gateView: PreflightGateView | null = null;
@@ -129,6 +140,7 @@ export class PresentorRuntime {
     this.ownedContainer = ownedContainer;
     this.currentViewport = { ...viewport };
     this.launchMode = launchMode;
+    this.runtimeOptions = options;
 
     this.preflightController = createPreflightController(deckBundle, {
       skip: skipPreflight,
@@ -149,6 +161,12 @@ export class PresentorRuntime {
         onRetry: () => {
           void this.retryPreflight();
         },
+        onSkip:
+          this.launchMode === "dev"
+            ? () => {
+                void this.skipPreflight();
+              }
+            : undefined,
       });
     }
   }
@@ -187,7 +205,45 @@ export class PresentorRuntime {
       await bootPromise;
     }
 
+    if (mode === "dev" && !runtime.closed) {
+      runtime.startDevWatcher();
+    }
+
     return runtime;
+  }
+
+  private startDevWatcher(): void {
+    if (this.deckWatcher || this.closed || this.launchMode !== "dev") {
+      return;
+    }
+    this.deckWatcher = createDeckWatcher({
+      deckDir: this.deckBundle.directory,
+      initialWatchedFiles: this.deckBundle.watchedFiles,
+      onReload: async (nextBundle) => {
+        if (this.closed) {
+          return;
+        }
+        this.deckBundle = nextBundle;
+        this.preflightController.updateDeck(nextBundle);
+        this.pendingDevError = null;
+        if (this.stageController) {
+          await this.stageController.updateDeck(nextBundle);
+        }
+      },
+      onError: (err) => {
+        if (this.closed) {
+          return;
+        }
+        const maybeErrno = err as NodeJS.ErrnoException | undefined;
+        const devErr = toDevAuthoringError(err, maybeErrno?.path);
+        if (this.stageController) {
+          this.stageController.setDevError(devErr);
+        } else {
+          this.pendingDevError = devErr;
+          this.runtimeOptions.onDevError?.(devErr);
+        }
+      },
+    });
   }
 
   private async ensureStageMounted(): Promise<void> {
@@ -202,7 +258,15 @@ export class PresentorRuntime {
           this.stageController = await mountStage(this.deckBundle, {
             hostContainer: this.hostContainer,
             viewport: this.currentViewport,
+            devMode: this.launchMode === "dev",
+            onDevError: (err) => {
+              this.runtimeOptions.onDevError?.(err);
+            },
           });
+          if (this.pendingDevError) {
+            this.stageController.setDevError(this.pendingDevError);
+            this.pendingDevError = null;
+          }
         }
       })().finally(() => {
         this.unlockTask = null;
@@ -239,6 +303,18 @@ export class PresentorRuntime {
     return this.preflightController.getSnapshot();
   }
 
+  async skipPreflight(): Promise<PreflightStateSnapshot> {
+    if (this.launchMode !== "dev") {
+      throw new Error("Preflight is mandatory in present mode and cannot be skipped.");
+    }
+    if (this.closed) {
+      return this.preflightController.getSnapshot();
+    }
+    const snapshot = await this.preflightController.skip();
+    await this.ensureStageMounted();
+    return snapshot;
+  }
+
   async runPreflight(): Promise<PreflightStateSnapshot> {
     return this.retryPreflight();
   }
@@ -256,10 +332,16 @@ export class PresentorRuntime {
         onRetry: () => {
           void this.retryPreflight();
         },
+        onSkip:
+          this.launchMode === "dev"
+            ? () => {
+                void this.skipPreflight();
+              }
+            : undefined,
       });
     }
     const snapshot = await this.preflightController.retry();
-    if (snapshot.status === "passed") {
+    if (snapshot.status === "passed" || snapshot.status === "skipped") {
       await this.ensureStageMounted();
     }
     return this.preflightController.getSnapshot();
@@ -364,6 +446,13 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.transitionsSuppressed : false;
   }
 
+  get devError(): DevAuthoringError | null {
+    if (this.stageController) {
+      return this.stageController.devError;
+    }
+    return this.pendingDevError ? { ...this.pendingDevError } : null;
+  }
+
   getStageLayout(): StageLayoutMetrics {
     if (this.stageController) {
       return this.stageController.getStageLayout();
@@ -423,6 +512,12 @@ export class PresentorRuntime {
       return;
     }
     this.closed = true;
+
+    if (this.deckWatcher) {
+      const watcher = this.deckWatcher;
+      this.deckWatcher = null;
+      await watcher.close();
+    }
 
     const win = this.hostContainer.ownerDocument.defaultView as
       | (Window & { happyDOM?: { waitUntilComplete(): Promise<void> } })

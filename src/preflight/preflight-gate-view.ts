@@ -109,6 +109,19 @@ const PREFLIGHT_GATE_CSS = `
   opacity: 0.5;
   cursor: default;
 }
+
+.presentor-preflight-skip {
+  appearance: none;
+  border: 1px solid #475569;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+}
 `;
 
 export interface PreflightGateViewOptions {
@@ -117,6 +130,7 @@ export interface PreflightGateViewOptions {
   viewport: StageDimensions;
   initialState: PreflightStateSnapshot;
   onRetry: () => void;
+  onSkip?: () => void;
 }
 
 export interface PreflightGateView {
@@ -186,6 +200,19 @@ export function mountPreflightGateView(options: PreflightGateViewOptions): Prefl
   const actionsEl = doc.createElement("div");
   actionsEl.className = "presentor-preflight-actions";
 
+  let skipBtn: HTMLButtonElement | null = null;
+  if (options.onSkip) {
+    skipBtn = doc.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "presentor-preflight-skip";
+    skipBtn.setAttribute("data-presentor-preflight-skip", "");
+    skipBtn.textContent = "Skip Preflight";
+    skipBtn.addEventListener("click", () => {
+      options.onSkip?.();
+    });
+    actionsEl.appendChild(skipBtn);
+  }
+
   const retryBtn = doc.createElement("button");
   retryBtn.type = "button";
   retryBtn.className = "presentor-preflight-retry";
@@ -220,6 +247,9 @@ export function mountPreflightGateView(options: PreflightGateViewOptions): Prefl
     logsEl.textContent = state.output;
     retryBtn.hidden = state.status !== "failed";
     retryBtn.disabled = state.status === "running";
+    if (skipBtn) {
+      skipBtn.hidden = state.status !== "running" && state.status !== "failed";
+    }
   }
 
   update(options.initialState);

@@ -2,8 +2,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain } from "electron";
 import { parseCliArgs, type LaunchMode } from "../cli-args.js";
+import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import { createPreflightController } from "../preflight/preflight-runner.js";
+import { toDevAuthoringError } from "../stage/mount-stage.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
 import { createEphemeralStageSession } from "./session-partition.js";
 
@@ -46,24 +48,55 @@ async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<Browser
   return win;
 }
 
+function broadcastToStageWindows(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const { mode, deckDir } = resolveTargetLaunch();
-  const deckBundle = await loadDeckFromDirectory(deckDir);
+  let deckBundle = await loadDeckFromDirectory(deckDir);
 
   const preflightController = createPreflightController(deckBundle, {
     skip: mode === "dev",
     onUpdate: (snapshot) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-          win.webContents.send("presentor:preflight-update", snapshot);
-        }
-      }
+      broadcastToStageWindows("presentor:preflight-update", snapshot);
     },
   });
 
+  let deckWatcher: DeckWatcher | null = null;
+  if (mode === "dev") {
+    deckWatcher = createDeckWatcher({
+      deckDir,
+      initialWatchedFiles: deckBundle.watchedFiles,
+      onReload: (nextBundle) => {
+        deckBundle = nextBundle;
+        preflightController.updateDeck(nextBundle);
+        broadcastToStageWindows("presentor:dev-deck-update", nextBundle);
+      },
+      onError: (err) => {
+        const maybeErrno = err as NodeJS.ErrnoException | undefined;
+        broadcastToStageWindows(
+          "presentor:dev-deck-error",
+          toDevAuthoringError(err, maybeErrno?.path),
+        );
+      },
+    });
+  }
+
+  ipcMain.handle("presentor:get-launch-mode", () => mode);
   ipcMain.handle("presentor:get-deck", () => deckBundle);
   ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
   ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
+  ipcMain.handle("presentor:skip-preflight", () => {
+    if (mode !== "dev") {
+      throw new Error("Preflight is mandatory in present mode and cannot be skipped.");
+    }
+    return preflightController.skip();
+  });
 
   let cleanupStarted = false;
   let cleanupFinished = false;
@@ -77,7 +110,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     cleanupStarted = true;
-    void preflightController.close().finally(() => {
+    void Promise.all([deckWatcher?.close(), preflightController.close()]).finally(() => {
       cleanupFinished = true;
       app.quit();
     });

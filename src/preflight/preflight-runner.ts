@@ -28,8 +28,10 @@ export interface PreflightControllerOptions {
 
 export interface PreflightController {
   getSnapshot(): PreflightStateSnapshot;
+  updateDeck(deck: LoadedDeckBundle): void;
   start(): Promise<PreflightStateSnapshot>;
   retry(): Promise<PreflightStateSnapshot>;
+  skip(): Promise<PreflightStateSnapshot>;
   waitForCompletion(): Promise<PreflightStateSnapshot>;
   close(): Promise<void>;
 }
@@ -157,9 +159,10 @@ function collectHttpSessions(deck: LoadedDeckBundle): SessionDefinition[] {
 }
 
 export function createPreflightController(
-  deck: LoadedDeckBundle,
+  initialDeck: LoadedDeckBundle,
   options: PreflightControllerOptions = {},
 ): PreflightController {
+  let deck = initialDeck;
   let status: PreflightStatus = options.skip ? "skipped" : "running";
   let phase: PreflightPhase = options.skip ? "complete" : "idle";
   let logs: PreflightLogEntry[] = [];
@@ -172,6 +175,7 @@ export function createPreflightController(
 
   let activeRunPromise: Promise<PreflightStateSnapshot> | null = null;
   let activeScriptChild: { child: ChildProcess; closedPromise: Promise<void> } | null = null;
+  let wakeInterruptibleWait: (() => void) | null = null;
   let closed = false;
   let currentRunToken = 0;
 
@@ -530,14 +534,23 @@ export function createPreflightController(
           if (notifyCrash === wake) {
             notifyCrash = null;
           }
+          if (wakeInterruptibleWait === wake) {
+            wakeInterruptibleWait = null;
+          }
           resolve();
         }, ms);
         const wake = () => {
           clearTimeout(timer);
-          notifyCrash = null;
+          if (notifyCrash === wake) {
+            notifyCrash = null;
+          }
+          if (wakeInterruptibleWait === wake) {
+            wakeInterruptibleWait = null;
+          }
           resolve();
         };
         notifyCrash = wake;
+        wakeInterruptibleWait = wake;
       });
 
     // 3. Poll HTTP readiness on every declared Session URL within timeoutMs
@@ -642,6 +655,7 @@ export function createPreflightController(
     const runTask = (async () => {
       if (terminateFirst) {
         currentRunToken += 1;
+        wakeInterruptibleWait?.();
         await terminateAllProcesses();
       }
       if (closed) {
@@ -659,6 +673,9 @@ export function createPreflightController(
 
   return {
     getSnapshot: buildSnapshot,
+    updateDeck(nextDeck: LoadedDeckBundle) {
+      deck = nextDeck;
+    },
     start() {
       if (options.skip) {
         status = "skipped";
@@ -676,6 +693,19 @@ export function createPreflightController(
       }
       return launchTrackedRun(true);
     },
+    async skip() {
+      if (closed) {
+        return buildSnapshot();
+      }
+      currentRunToken += 1;
+      status = "skipped";
+      phase = "complete";
+      error = null;
+      failureKind = null;
+      wakeInterruptibleWait?.();
+      await terminateAllProcesses();
+      return emitUpdate();
+    },
     waitForCompletion() {
       if (activeRunPromise) {
         return activeRunPromise;
@@ -688,6 +718,7 @@ export function createPreflightController(
       }
       closed = true;
       currentRunToken += 1;
+      wakeInterruptibleWait?.();
       process.off("exit", onProcessExitCleanup);
       await terminateAllProcesses();
     },

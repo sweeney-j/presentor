@@ -18,4 +18,17 @@ describe("presentor CLI argument resolution", () => {
       deckDir: "/tmp/my-deck",
     });
   });
+
+  it("resolves `presentor dev <deck-dir>` and `--mode dev` in authoring dev mode", () => {
+    expect(parseCliArgs(["dev", "./demos/keynote"], "/workspace")).toEqual({
+      mode: "dev",
+      deckDir: path.resolve("/workspace", "./demos/keynote"),
+    });
+    expect(
+      parseCliArgs(["dist/electron/main.js", "--mode", "dev", "--deck", "/tmp/my-deck"], "/workspace"),
+    ).toEqual({
+      mode: "dev",
+      deckDir: "/tmp/my-deck",
+    });
+  });
 });
