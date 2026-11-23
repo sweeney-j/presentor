@@ -1,3 +1,4 @@
+import type { LaunchMode } from "../../cli-args.js";
 import type { GlobalKeyAction, ResolvedKeybindings } from "../../keybindings/keybindings.js";
 import {
   mountPreflightGateView,
@@ -8,16 +9,24 @@ import {
   type MountedStageController,
   type SessionHostAdapter,
 } from "../../stage/mount-stage.js";
-import type { LoadedDeckBundle, PreflightStateSnapshot } from "../../stage/types.js";
+import type {
+  DevAuthoringError,
+  LoadedDeckBundle,
+  PreflightStateSnapshot,
+} from "../../stage/types.js";
 
 interface PresentorHostBridge {
+  getMode?(): Promise<LaunchMode>;
   getDeck(): Promise<LoadedDeckBundle>;
   getKeybindings?(): Promise<ResolvedKeybindings>;
   notifyDisengageSession?(): void;
   onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
   getPreflightState(): Promise<PreflightStateSnapshot>;
   retryPreflight(): Promise<PreflightStateSnapshot>;
+  skipPreflight?(): Promise<PreflightStateSnapshot>;
   onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
+  onDevDeckUpdate?(listener: (deck: LoadedDeckBundle) => void): () => void;
+  onDevDeckError?(listener: (error: DevAuthoringError) => void): () => void;
   dispatchSessionCustomEvent?(
     sessionName: string,
     event: string,
@@ -43,11 +52,13 @@ async function bootStageRenderer(): Promise<void> {
   }
   const host: PresentorHostBridge = maybeHost;
 
-  const [deck, keybindings] = await Promise.all([
+  const [mode, initialDeck, keybindings] = await Promise.all([
+    host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
     host.getDeck(),
     host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
   ]);
-  document.title = deck.title ? `${deck.title} — Presentor` : "Presentor";
+  let currentDeck = initialDeck;
+  document.title = currentDeck.title ? `${currentDeck.title} — Presentor` : "Presentor";
 
   const sessionHostAdapter: SessionHostAdapter = {
     dispatchCustomEvent(sessionName, _frameElement, event, payload): boolean {
@@ -78,6 +89,8 @@ async function bootStageRenderer(): Promise<void> {
   let stageController: MountedStageController | null = null;
   let gateView: PreflightGateView | null = null;
   let mountingStagePromise: Promise<void> | null = null;
+  let pendingDevError: DevAuthoringError | null = null;
+  let updateQueue: Promise<void> = Promise.resolve();
 
   async function unlockAndMountStage(): Promise<void> {
     if (stageController) {
@@ -87,18 +100,23 @@ async function bootStageRenderer(): Promise<void> {
       mountingStagePromise = (async () => {
         gateView?.destroy();
         gateView = null;
-        stageController = await mountStage(deck, {
+        stageController = await mountStage(currentDeck, {
           hostContainer: rootEl!,
           viewport: {
             width: window.innerWidth,
             height: window.innerHeight,
           },
+          devMode: mode === "dev",
           keybindings,
           sessionHostAdapter,
           onDisengageSession: () => {
             host.notifyDisengageSession?.();
           },
         });
+        if (pendingDevError) {
+          stageController.setDevError(pendingDevError);
+          pendingDevError = null;
+        }
       })().finally(() => {
         mountingStagePromise = null;
       });
@@ -117,7 +135,7 @@ async function bootStageRenderer(): Promise<void> {
     if (!gateView) {
       gateView = mountPreflightGateView({
         hostContainer: rootEl!,
-        deckTitle: deck.title,
+        deckTitle: currentDeck.title,
         viewport: {
           width: window.innerWidth,
           height: window.innerHeight,
@@ -126,6 +144,12 @@ async function bootStageRenderer(): Promise<void> {
         onRetry: () => {
           void host.retryPreflight();
         },
+        onSkip:
+          mode === "dev" && host.skipPreflight
+            ? () => {
+                void host.skipPreflight?.();
+              }
+            : undefined,
       });
     } else {
       gateView.update(state);
@@ -139,6 +163,31 @@ async function bootStageRenderer(): Promise<void> {
   host.onPreflightUpdate((snapshot) => {
     handlePreflightSnapshot(snapshot);
   });
+
+  if (mode === "dev") {
+    host.onDevDeckUpdate?.((nextDeck) => {
+      currentDeck = nextDeck;
+      document.title = nextDeck.title ? `${nextDeck.title} — Presentor` : "Presentor";
+      pendingDevError = null;
+      updateQueue = updateQueue.then(async () => {
+        if (stageController) {
+          if (host.getKeybindings) {
+            const nextKb = await host.getKeybindings();
+            stageController.setKeybindings(nextKb);
+          }
+          await stageController.updateDeck(nextDeck);
+        }
+      });
+    });
+
+    host.onDevDeckError?.((devErr) => {
+      if (stageController) {
+        stageController.setDevError(devErr);
+      } else {
+        pendingDevError = devErr;
+      }
+    });
+  }
 
   const initialPreflight = await host.getPreflightState();
   handlePreflightSnapshot(initialPreflight);
