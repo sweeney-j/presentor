@@ -54,6 +54,12 @@ async function startChoreographyServer(): Promise<ChoreographyTestServer> {
       return;
     }
 
+    if (req.headers["x-presentor-preflight"] === "1") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+
     const fullRoute = reqUrl.pathname + reqUrl.search;
     pageLoads.push(fullRoute);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });

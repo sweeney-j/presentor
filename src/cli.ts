@@ -30,11 +30,12 @@ async function main(): Promise<void> {
   const electronMainPath = path.join(currentDir, "electron", "main.js");
   const electronExec = electronBinary as unknown as string;
 
-  const child = spawn(
-    electronExec,
-    [electronMainPath, "--mode", parsed.mode, "--deck", parsed.deckDir],
-    { stdio: "inherit" },
-  );
+  const spawnArgs = [electronMainPath, "--mode", parsed.mode, "--deck", parsed.deckDir];
+  if (parsed.keybindingsPath) {
+    spawnArgs.push("--keybindings", parsed.keybindingsPath);
+  }
+
+  const child = spawn(electronExec, spawnArgs, { stdio: "inherit" });
 
   child.on("exit", (code) => {
     process.exitCode = code ?? 0;

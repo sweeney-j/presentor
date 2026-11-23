@@ -1,19 +1,42 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from "electron";
-import { parseCliArgs } from "../cli-args.js";
+import { parseCliArgs, type LaunchMode } from "../cli-args.js";
+import {
+  matchGlobalKeybinding,
+  resolveKeybindings,
+  type ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
+import { createPreflightController } from "../preflight/preflight-runner.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
 import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveTargetDeckDir(): string {
+function resolveTargetLaunch(): {
+  mode: LaunchMode;
+  deckDir: string;
+  keybindingsPath: string;
+} {
   if (process.env.PRESENTOR_DECK_DIR) {
-    return path.resolve(process.env.PRESENTOR_DECK_DIR);
+    const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
+    return {
+      mode: envMode,
+      deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
+      keybindingsPath: resolveDefaultKeybindingsPath(),
+    };
   }
   const parsed = parseCliArgs(process.argv.slice(1), process.cwd());
-  return parsed.deckDir;
+  return {
+    mode: parsed.mode,
+    deckDir: parsed.deckDir,
+    keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
+  };
 }
 
 function findChildFrameByName(
@@ -28,7 +51,10 @@ function findChildFrameByName(
   );
 }
 
-async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<BrowserWindow> {
+async function createStageWindow(
+  _deckBundle: LoadedDeckBundle,
+  resolvedKeybindings: ResolvedKeybindings,
+): Promise<BrowserWindow> {
   const stageSession = createEphemeralStageSession();
 
   const win = new BrowserWindow({
@@ -48,6 +74,32 @@ async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<Browser
   });
 
   win.setMenuBarVisibility(false);
+
+  // Intercept global-tier presenter shortcuts before focused cross-origin Sessions can swallow them
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.isComposing) {
+      return;
+    }
+    const matched = matchGlobalKeybinding(
+      {
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        altKey: input.alt,
+        shiftKey: input.shift,
+      },
+      resolvedKeybindings,
+    );
+    if (!matched) {
+      return;
+    }
+
+    event.preventDefault();
+    if (input.type === "keyDown") {
+      win.webContents.send("presentor:global-action", matched.action);
+    }
+  });
 
   const emitSubframeNavigation = (
     url: string,
@@ -97,10 +149,31 @@ async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<Browser
 }
 
 async function bootstrap(): Promise<void> {
-  const deckDir = resolveTargetDeckDir();
-  const deckBundle = await loadDeckFromDirectory(deckDir);
+  const { mode, deckDir, keybindingsPath } = resolveTargetLaunch();
+  const [deckBundle, userKeybindings] = await Promise.all([
+    loadDeckFromDirectory(deckDir),
+    loadKeybindingsFile(keybindingsPath),
+  ]);
+  const resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
+
+  const preflightController = createPreflightController(deckBundle, {
+    skip: mode === "dev",
+    onUpdate: (snapshot) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("presentor:preflight-update", snapshot);
+        }
+      }
+    },
+  });
 
   ipcMain.handle("presentor:get-deck", () => deckBundle);
+  ipcMain.handle("presentor:get-keybindings", () => resolvedKeybindings);
+  ipcMain.on("presentor:disengage-session", (event) => {
+    event.sender.focus();
+  });
+  ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
+  ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
 
   ipcMain.handle(
     "presentor:bridge-custom-event",
@@ -134,12 +207,32 @@ async function bootstrap(): Promise<void> {
     },
   );
 
-  await app.whenReady();
-  await createStageWindow(deckBundle);
+  let cleanupStarted = false;
+  let cleanupFinished = false;
+
+  app.on("before-quit", (event) => {
+    if (cleanupFinished) {
+      return;
+    }
+    event.preventDefault();
+    if (cleanupStarted) {
+      return;
+    }
+    cleanupStarted = true;
+    void preflightController.close().finally(() => {
+      cleanupFinished = true;
+      app.quit();
+    });
+  });
 
   app.on("window-all-closed", () => {
     app.quit();
   });
+
+  void preflightController.start();
+
+  await app.whenReady();
+  await createStageWindow(deckBundle, resolvedKeybindings);
 }
 
 bootstrap().catch((err) => {

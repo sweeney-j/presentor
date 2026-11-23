@@ -56,7 +56,9 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
     }
 
     if (url.pathname === "/app") {
-      htmlPageLoads += 1;
+      if (req.headers["x-presentor-preflight"] !== "1") {
+        htmlPageLoads += 1;
+      }
       lastHtmlRequestCookie = req.headers.cookie ?? "";
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
