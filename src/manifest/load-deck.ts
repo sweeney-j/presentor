@@ -9,6 +9,8 @@ import {
 import type {
   LoadedDeckBundle,
   LoadedSceneDefinition,
+  PreflightDefinition,
+  PreflightServiceDefinition,
   SceneScriptDescriptor,
   SessionDefinition,
   StageDimensions,
@@ -19,6 +21,9 @@ const DEFAULT_STAGE_DIMENSIONS: StageDimensions = {
   width: 1920,
   height: 1080,
 };
+
+export const DEFAULT_PREFLIGHT_TIMEOUT_MS = 15_000;
+export const DEFAULT_PREFLIGHT_INTERVAL_MS = 100;
 
 export interface RawSceneManifestEntry {
   id?: string;
@@ -36,11 +41,38 @@ export interface RawSessionManifestEntry {
   viewport?: RawViewportSpec;
 }
 
+export interface RawPreflightServiceEntry {
+  name?: string;
+  command?: string;
+  script?: string;
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface RawPreflightManifest {
+  script?: string;
+  check?: string;
+  setup?: string;
+  command?: string;
+  cwd?: string;
+  env?: Record<string, string>;
+  services?:
+    | Array<string | RawPreflightServiceEntry>
+    | Record<string, string | RawPreflightServiceEntry>;
+  timeoutMs?: number;
+  readinessTimeoutMs?: number;
+  timeout?: number;
+  intervalMs?: number;
+  pollIntervalMs?: number;
+  interval?: number;
+}
+
 export interface RawDeckManifest {
   title?: string;
   stage?: Partial<StageDimensions>;
   resolution?: Partial<StageDimensions>;
   sessions?: Record<string, string | RawSessionManifestEntry> | RawSessionManifestEntry[];
+  preflight?: string | RawPreflightManifest;
   scenes?: Array<string | RawSceneManifestEntry>;
 }
 
@@ -112,6 +144,101 @@ function resolveSessionDefinitions(manifest: RawDeckManifest): Record<string, Se
   return resolved;
 }
 
+function resolvePreflightDefinition(manifest: RawDeckManifest): PreflightDefinition | undefined {
+  const raw = manifest.preflight;
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+
+  if (typeof raw === "string") {
+    const script = raw.trim();
+    return {
+      script: script.length > 0 ? script : undefined,
+      services: [],
+      timeoutMs: DEFAULT_PREFLIGHT_TIMEOUT_MS,
+      intervalMs: DEFAULT_PREFLIGHT_INTERVAL_MS,
+    };
+  }
+
+  const rawScript = (raw.script ?? raw.check ?? raw.setup ?? raw.command ?? "").trim();
+  const script = rawScript.length > 0 ? rawScript : undefined;
+  const cwd = raw.cwd?.trim() ? raw.cwd.trim() : undefined;
+  const env = raw.env ? { ...raw.env } : undefined;
+
+  const services: PreflightServiceDefinition[] = [];
+  if (Array.isArray(raw.services)) {
+    for (let i = 0; i < raw.services.length; i++) {
+      const entry = raw.services[i]!;
+      if (typeof entry === "string") {
+        const command = entry.trim();
+        if (!command) {
+          throw new Error("Preflight service command in deck.json must be non-empty.");
+        }
+        services.push({
+          name: `service-${i + 1}`,
+          command,
+        });
+      } else {
+        const name = entry.name?.trim() || `service-${i + 1}`;
+        const command = (entry.command ?? entry.script ?? "").trim();
+        if (!command) {
+          throw new Error(`Preflight service "${name}" in deck.json must declare a \`command\`.`);
+        }
+        services.push({
+          name,
+          command,
+          cwd: entry.cwd?.trim() ? entry.cwd.trim() : undefined,
+          env: entry.env ? { ...entry.env } : undefined,
+        });
+      }
+    }
+  } else if (raw.services && typeof raw.services === "object") {
+    for (const [rawName, entry] of Object.entries(raw.services)) {
+      const name = rawName.trim();
+      if (!name) {
+        continue;
+      }
+      if (typeof entry === "string") {
+        const command = entry.trim();
+        if (!command) {
+          throw new Error(`Preflight service "${name}" in deck.json must declare a non-empty command.`);
+        }
+        services.push({ name, command });
+      } else {
+        const command = (entry.command ?? entry.script ?? "").trim();
+        if (!command) {
+          throw new Error(`Preflight service "${name}" in deck.json must declare a \`command\`.`);
+        }
+        services.push({
+          name: entry.name?.trim() || name,
+          command,
+          cwd: entry.cwd?.trim() ? entry.cwd.trim() : undefined,
+          env: entry.env ? { ...entry.env } : undefined,
+        });
+      }
+    }
+  }
+
+  const rawTimeout = raw.timeoutMs ?? raw.readinessTimeoutMs ?? raw.timeout;
+  const timeoutMs =
+    typeof rawTimeout === "number" && rawTimeout > 0 ? rawTimeout : DEFAULT_PREFLIGHT_TIMEOUT_MS;
+
+  const rawInterval = raw.intervalMs ?? raw.pollIntervalMs ?? raw.interval;
+  const intervalMs =
+    typeof rawInterval === "number" && rawInterval > 0
+      ? rawInterval
+      : DEFAULT_PREFLIGHT_INTERVAL_MS;
+
+  return {
+    script,
+    cwd,
+    env,
+    services,
+    timeoutMs,
+    intervalMs,
+  };
+}
+
 function deriveSceneId(src: string, index: number, explicitId?: string): string {
   if (explicitId && explicitId.trim().length > 0) {
     return explicitId.trim();
@@ -171,6 +298,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
 
   const stage = resolveStageDimensions(manifest);
   const sessions = resolveSessionDefinitions(manifest);
+  const preflight = resolvePreflightDefinition(manifest);
   const rawScenes = manifest.scenes ?? [];
   const scenes: LoadedSceneDefinition[] = [];
 
@@ -248,6 +376,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
     directory: resolvedDir,
     stage,
     sessions,
+    preflight,
     scenes,
   };
 }

@@ -1,10 +1,18 @@
+import type { LaunchMode } from "../cli-args.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
-import { mountStage, type MountedStageController } from "../stage/mount-stage.js";
+import { mountPreflightGateView, type PreflightGateView } from "../preflight/preflight-gate-view.js";
+import {
+  createPreflightController,
+  type PreflightController,
+} from "../preflight/preflight-runner.js";
+import { computeStageLayout, mountStage, type MountedStageController } from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
+  PreflightDefinition,
+  PreflightStateSnapshot,
   SessionDefinition,
   StageDimensions,
   StageLayoutMetrics,
@@ -14,6 +22,12 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   container?: HTMLElement;
+  mode?: LaunchMode;
+  skipPreflight?: boolean;
+  awaitPreflight?: boolean;
+  preflightTimeoutMs?: number;
+  preflightIntervalMs?: number;
+  onPreflightUpdate?: (state: PreflightStateSnapshot) => void;
 }
 
 export interface DeckSummary {
@@ -22,6 +36,7 @@ export interface DeckSummary {
   readonly stage: StageDimensions;
   readonly sceneCount: number;
   readonly sessions: Readonly<Record<string, SessionDefinition>>;
+  readonly preflight?: PreflightDefinition;
 }
 
 function parseKeyChordInit(chord: string): KeyboardEventInit {
@@ -90,18 +105,52 @@ function parseKeyChordInit(chord: string): KeyboardEventInit {
 
 export class PresentorRuntime {
   private readonly deckBundle: LoadedDeckBundle;
-  private readonly stageController: MountedStageController;
+  private readonly hostContainer: HTMLElement;
   private readonly ownedContainer: HTMLElement | null;
+  private readonly launchMode: LaunchMode;
+  private readonly preflightController: PreflightController;
+  private currentViewport: StageDimensions;
+  private stageController: MountedStageController | null = null;
+  private gateView: PreflightGateView | null = null;
+  private unlockTask: Promise<void> | null = null;
   private closed = false;
 
   private constructor(
     deckBundle: LoadedDeckBundle,
-    stageController: MountedStageController,
+    hostContainer: HTMLElement,
     ownedContainer: HTMLElement | null,
+    viewport: StageDimensions,
+    launchMode: LaunchMode,
+    options: PresentorRuntimeOptions,
+    skipPreflight = false,
   ) {
     this.deckBundle = deckBundle;
-    this.stageController = stageController;
+    this.hostContainer = hostContainer;
     this.ownedContainer = ownedContainer;
+    this.currentViewport = { ...viewport };
+    this.launchMode = launchMode;
+
+    this.preflightController = createPreflightController(deckBundle, {
+      skip: skipPreflight,
+      timeoutMs: options.preflightTimeoutMs,
+      intervalMs: options.preflightIntervalMs,
+      onUpdate: (snapshot) => {
+        this.gateView?.update(snapshot);
+        options.onPreflightUpdate?.(snapshot);
+      },
+    });
+
+    if (!skipPreflight) {
+      this.gateView = mountPreflightGateView({
+        hostContainer: this.hostContainer,
+        deckTitle: deckBundle.title,
+        viewport: this.currentViewport,
+        initialState: this.preflightController.getSnapshot(),
+        onRetry: () => {
+          void this.retryPreflight();
+        },
+      });
+    }
   }
 
   static async open(
@@ -110,6 +159,9 @@ export class PresentorRuntime {
   ): Promise<PresentorRuntime> {
     const deckBundle = await loadDeckFromDirectory(deckDir);
     const viewport = options.viewport ?? { ...deckBundle.stage };
+    const mode: LaunchMode = options.mode ?? "present";
+    const skipPreflight = options.skipPreflight ?? mode === "dev";
+    const awaitPreflight = options.awaitPreflight ?? true;
 
     let ownedContainer: HTMLElement | null = null;
     let hostContainer = options.container;
@@ -120,12 +172,97 @@ export class PresentorRuntime {
       hostContainer = ownedContainer;
     }
 
-    const stageController = await mountStage(deckBundle, {
+    const runtime = new PresentorRuntime(
+      deckBundle,
       hostContainer,
+      ownedContainer,
       viewport,
-    });
+      mode,
+      options,
+      skipPreflight,
+    );
 
-    return new PresentorRuntime(deckBundle, stageController, ownedContainer);
+    const bootPromise = runtime.startInitialPreflightAndUnlock();
+    if (awaitPreflight) {
+      await bootPromise;
+    }
+
+    return runtime;
+  }
+
+  private async ensureStageMounted(): Promise<void> {
+    if (this.closed || this.stageController) {
+      return;
+    }
+    if (!this.unlockTask) {
+      this.unlockTask = (async () => {
+        this.gateView?.destroy();
+        this.gateView = null;
+        if (!this.closed) {
+          this.stageController = await mountStage(this.deckBundle, {
+            hostContainer: this.hostContainer,
+            viewport: this.currentViewport,
+          });
+        }
+      })().finally(() => {
+        this.unlockTask = null;
+      });
+    }
+    await this.unlockTask;
+  }
+
+  private async startInitialPreflightAndUnlock(): Promise<PreflightStateSnapshot> {
+    const snapshot = await this.preflightController.start();
+    if (snapshot.status === "passed" || snapshot.status === "skipped") {
+      await this.ensureStageMounted();
+    }
+    return snapshot;
+  }
+
+  get mode(): LaunchMode {
+    return this.launchMode;
+  }
+
+  get stageLocked(): boolean {
+    return this.stageController === null;
+  }
+
+  get preflight(): PreflightStateSnapshot {
+    return this.preflightController.getSnapshot();
+  }
+
+  async waitForPreflight(): Promise<PreflightStateSnapshot> {
+    const snapshot = await this.preflightController.waitForCompletion();
+    if (snapshot.status === "passed" || snapshot.status === "skipped") {
+      await this.ensureStageMounted();
+    }
+    return this.preflightController.getSnapshot();
+  }
+
+  async runPreflight(): Promise<PreflightStateSnapshot> {
+    return this.retryPreflight();
+  }
+
+  async retryPreflight(): Promise<PreflightStateSnapshot> {
+    if (this.closed) {
+      return this.preflightController.getSnapshot();
+    }
+    if (!this.stageController && !this.gateView) {
+      this.gateView = mountPreflightGateView({
+        hostContainer: this.hostContainer,
+        deckTitle: this.deckBundle.title,
+        viewport: this.currentViewport,
+        initialState: this.preflightController.getSnapshot(),
+        onRetry: () => {
+          void this.retryPreflight();
+        },
+      });
+    }
+    const snapshot = await this.preflightController.retry();
+    if (snapshot.status === "passed") {
+      await this.ensureStageMounted();
+    }
+    return this.preflightController.getSnapshot();
   }
 
   get deck(): DeckSummary {
@@ -143,102 +280,135 @@ export class PresentorRuntime {
       stage: { ...this.deckBundle.stage },
       sceneCount: this.deckBundle.scenes.length,
       sessions: sessionsCopy,
+      preflight: this.deckBundle.preflight,
     };
   }
 
   get viewportElement(): HTMLElement {
-    return this.stageController.viewportElement;
+    if (this.stageController) {
+      return this.stageController.viewportElement;
+    }
+    if (this.gateView) {
+      return this.gateView.viewportElement;
+    }
+    return this.hostContainer;
   }
 
   get stageElement(): HTMLElement {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.stageElement;
   }
 
   get sessionLayerElement(): HTMLElement {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.sessionLayerElement;
   }
 
   get activeSceneIndex(): number {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.activeSceneIndex;
   }
 
   get activeScene(): MountedSceneSummary {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.activeScene;
   }
 
   get scenes(): ReadonlyArray<MountedSceneSummary> {
-    return this.stageController.scenes;
+    return this.stageController ? this.stageController.scenes : [];
   }
 
   get sessions(): ReadonlyArray<MountedSessionSummary> {
-    return this.stageController.sessions;
+    return this.stageController ? this.stageController.sessions : [];
   }
 
   getSession(name: string): MountedSessionSummary | undefined {
-    return this.stageController.getSession(name);
+    return this.stageController?.getSession(name);
   }
 
   get activeStepIndex(): number {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.activeStepIndex;
   }
 
   get activeStep(): StageStepSummary {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
     return this.stageController.activeStep;
   }
 
   get steps(): ReadonlyArray<StageStepSummary> {
-    return this.stageController.steps;
+    return this.stageController ? this.stageController.steps : [];
   }
 
   get bookmarks(): ReadonlyArray<BookmarkSummary> {
-    return this.stageController.bookmarks;
+    return this.stageController ? this.stageController.bookmarks : [];
   }
 
   get canUndo(): boolean {
-    return this.stageController.canUndo;
+    return this.stageController ? this.stageController.canUndo : false;
   }
 
   get transitionsSuppressed(): boolean {
-    return this.stageController.transitionsSuppressed;
+    return this.stageController ? this.stageController.transitionsSuppressed : false;
   }
 
   getStageLayout(): StageLayoutMetrics {
-    return this.stageController.getStageLayout();
+    if (this.stageController) {
+      return this.stageController.getStageLayout();
+    }
+    return computeStageLayout(this.deckBundle.stage, this.currentViewport);
   }
 
   resizeViewport(width: number, height: number): void {
-    this.stageController.resizeViewport(width, height);
+    this.currentViewport = { width, height };
+    this.gateView?.resizeViewport(width, height);
+    this.stageController?.resizeViewport(width, height);
   }
 
   stepForward(): boolean {
-    return this.stageController.stepForward();
+    return this.stageController ? this.stageController.stepForward() : false;
   }
 
   stepBack(): boolean {
-    return this.stageController.stepBack();
+    return this.stageController ? this.stageController.stepBack() : false;
   }
 
   nextBookmark(): boolean {
-    return this.stageController.nextBookmark();
+    return this.stageController ? this.stageController.nextBookmark() : false;
   }
 
   prevBookmark(): boolean {
-    return this.stageController.prevBookmark();
+    return this.stageController ? this.stageController.prevBookmark() : false;
   }
 
   jumpToBookmark(bookmarkName: string): boolean {
-    return this.stageController.jumpToBookmark(bookmarkName);
+    return this.stageController ? this.stageController.jumpToBookmark(bookmarkName) : false;
   }
 
   jumpToScene(sceneIdOrIndex: string | number): boolean {
-    return this.stageController.jumpToScene(sceneIdOrIndex);
+    return this.stageController ? this.stageController.jumpToScene(sceneIdOrIndex) : false;
   }
 
   undo(): boolean {
-    return this.stageController.undo();
+    return this.stageController ? this.stageController.undo() : false;
   }
 
   pressKey(keyOrInit: string | KeyboardEventInit): void {
+    if (!this.stageController) {
+      return;
+    }
     const win = this.viewportElement.ownerDocument.defaultView ?? window;
     const init: KeyboardEventInit =
       typeof keyOrInit === "string"
@@ -253,7 +423,23 @@ export class PresentorRuntime {
       return;
     }
     this.closed = true;
-    this.stageController.destroy();
+
+    const win = this.hostContainer.ownerDocument.defaultView as
+      | (Window & { happyDOM?: { waitUntilComplete(): Promise<void> } })
+      | null;
+    if (this.stageController && win?.happyDOM) {
+      try {
+        await win.happyDOM.waitUntilComplete();
+      } catch {
+        // Ignore any in-flight HappyDOM frame errors during shutdown
+      }
+    }
+
+    this.gateView?.destroy();
+    this.gateView = null;
+    this.stageController?.destroy();
+    this.stageController = null;
     this.ownedContainer?.remove();
+    await this.preflightController.close();
   }
 }
