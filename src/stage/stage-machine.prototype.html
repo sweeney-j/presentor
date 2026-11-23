@@ -1,0 +1,1801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PROTOTYPE — Presentor Stage State Machine</title>
+  <style>
+    :root {
+      --bg: #f8f9fb;
+      --surface: #ffffff;
+      --surface-muted: #f1f3f7;
+      --border: #dfe3eb;
+      --border-strong: #c5ccd8;
+      --text: #161922;
+      --text-muted: #5a6275;
+      --accent: #1d4ed8;
+      --accent-soft: #eff4ff;
+      --accent-border: #bfdbfe;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-text: #991b1b;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --ok-text: #166534;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 40px 24px 80px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .proto-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 3px 8px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+
+    header h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+
+    header .subtitle {
+      margin: 0 0 14px;
+      font-size: 16px;
+      color: var(--text-muted);
+    }
+
+    .question-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 14px 18px;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .question-box strong {
+      color: var(--accent);
+    }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 22px 24px;
+    }
+
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+
+    .section-header span {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Outcome Banner */
+    .outcome-banner {
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      font-size: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+
+    .outcome-banner.accepted {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .outcome-banner.rejected {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .outcome-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .outcome-changes {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .outcome-banner.rejected .outcome-changes {
+      color: var(--danger-text);
+    }
+
+    /* Timeline Strip */
+    .timeline-strip {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 6px;
+      margin-bottom: 20px;
+    }
+
+    .timeline-node {
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      border-radius: 6px;
+      padding: 8px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .timeline-node.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .timeline-node .step-num {
+      font-weight: 700;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .timeline-node.active .step-num {
+      color: var(--accent);
+    }
+
+    .bookmark-pill {
+      font-size: 10px;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      padding: 1px 5px;
+      border-radius: 99px;
+    }
+
+    .timeline-node .scene-tag {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .timeline-node .step-name {
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.25;
+    }
+
+    /* State Grid */
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .state-field {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      background: var(--bg);
+    }
+
+    .state-field .label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .state-field .value {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .state-field .subvalue {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .focus-session-highlight {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+    }
+
+    .focus-session-highlight .value {
+      color: var(--warn-text);
+    }
+
+    /* Sessions Panel */
+    .sessions-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
+
+    .session-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      background: var(--surface);
+    }
+
+    .session-card.hidden-session {
+      background: var(--surface-muted);
+      opacity: 0.82;
+    }
+
+    .session-card.focused-session {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .session-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .session-name {
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    .badge-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+    }
+
+    .status-pill.on-stage {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .status-pill.focused {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .status-pill.drifted {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      row-gap: 5px;
+      font-size: 13px;
+    }
+
+    .kv-list dt {
+      color: var(--text-muted);
+    }
+
+    .kv-list dd {
+      margin: 0;
+      font-weight: 500;
+    }
+
+    .hooks-log {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .hooks-log strong {
+      color: var(--text);
+    }
+
+    /* Buttons & Controls */
+    .control-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+
+    .control-group {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      background: var(--bg);
+    }
+
+    .control-group h3 {
+      margin: 0 0 4px;
+      font-size: 14px;
+    }
+
+    .control-group p {
+      margin: 0 0 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    button.primary:hover {
+      background: #1e40af;
+      color: #ffffff;
+    }
+
+    button .kbd {
+      font-size: 11px;
+      opacity: 0.75;
+      margin-left: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Walkthrough Tabs */
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .tab-btn {
+      padding: 8px 14px;
+      border-radius: 6px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .walkthrough-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      background: var(--bg);
+    }
+
+    .walkthrough-desc {
+      margin: 0 0 14px;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .walkthrough-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .wt-step-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13px;
+    }
+
+    .wt-step-row.current {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .wt-step-row.done {
+      opacity: 0.65;
+      background: var(--surface-muted);
+    }
+
+    .wt-step-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .wt-step-title {
+      font-weight: 600;
+    }
+
+    .wt-step-watch {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="proto-badge">Prototype — Throwaway Logic Demo</div>
+      <h1>Presentor Stage State Machine</h1>
+      <p class="subtitle">Interactive explorer for Deck progression, Bookmarks, persistent Target App Sessions, and two-tier keyboard focus.</p>
+      <div class="question-box">
+        <strong>Design question being tested:</strong> Does our Stage state model—combining linear <em>Step</em> progression (<code>enter</code> / <code>back</code>), instant <em>Bookmark</em> jumps (synchronously fast-forwarding or rewinding intermediate Steps with transitions suppressed), persistent <em>Session</em> continuity across <em>Scenes</em> (including off-script live Q&amp;A drift and manual reset), navigation <em>Undo</em>, and two-tier keyboard focus arbitration (<em>Stage Focus</em> vs. <em>Session Focus</em>)—behave predictably across awkward live-demo edge cases?
+      </div>
+    </header>
+
+    <!-- 2. CURRENT STATE -->
+    <section class="card" aria-labelledby="state-heading">
+      <div class="section-header">
+        <h2 id="state-heading">Current Stage State</h2>
+        <span>Sample Deck: "Acme Commerce Keynote" (3 Scenes, 8 Steps, 5 Bookmarks, 2 Persistent Sessions)</span>
+      </div>
+
+      <div id="outcome-banner" class="outcome-banner"></div>
+      <div id="timeline-strip" class="timeline-strip"></div>
+      <div id="state-grid" class="state-grid"></div>
+      <div id="sessions-grid" class="sessions-grid"></div>
+      <div id="hooks-log" class="hooks-log"></div>
+    </section>
+
+    <!-- 3. FREE-PLAY BUTTONS -->
+    <section class="card" aria-labelledby="freeplay-heading">
+      <div class="section-header">
+        <h2 id="freeplay-heading">Free-Play Controls</h2>
+        <label class="toggle-label">
+          <input type="checkbox" id="physical-keys-toggle" checked />
+          Also listen to physical keyboard shortcuts on this page
+        </label>
+      </div>
+
+      <div class="control-groups" id="freeplay-controls"></div>
+    </section>
+
+    <!-- 4. GUIDED WALKTHROUGHS -->
+    <section class="card" aria-labelledby="walkthrough-heading">
+      <div class="section-header">
+        <h2 id="walkthrough-heading">Guided Walkthroughs</h2>
+        <span>Each tab resets to a clean starting state and walks through a tricky scenario step by step</span>
+      </div>
+
+      <div class="tabs-bar" id="walkthrough-tabs"></div>
+      <div class="walkthrough-box" id="walkthrough-content"></div>
+    </section>
+  </div>
+
+  <!-- =====================================================================
+       PORTABLE PURE MODULE (Zero DOM references — liftable into src/stage/)
+       ===================================================================== -->
+  <script id="portable-stage-machine">
+    const StageMachine = (() => {
+      const DEFAULT_KEYBINDINGS = {
+        global: {
+          "Cmd+Escape": { type: "DISENGAGE_SESSION" },
+          "Ctrl+ArrowRight": { type: "STEP_FORWARD", force: true },
+          "Ctrl+ArrowLeft": { type: "STEP_BACK", force: true },
+          "Cmd+K": { type: "TOGGLE_PALETTE" }
+        },
+        stage: {
+          "ArrowRight": { type: "STEP_FORWARD", force: false },
+          "Space": { type: "STEP_FORWARD", force: false },
+          "ArrowLeft": { type: "STEP_BACK", force: false },
+          "Shift+ArrowRight": { type: "JUMP_BOOKMARK_DIRECTION", direction: "next" },
+          "Shift+ArrowLeft": { type: "JUMP_BOOKMARK_DIRECTION", direction: "prev" },
+          "Z": { type: "UNDO_NAVIGATION" }
+        }
+      };
+
+      function cloneState(state) {
+        return JSON.parse(JSON.stringify(state));
+      }
+
+      function getSceneForStep(deck, stepIndex) {
+        const step = deck.steps[stepIndex];
+        return deck.scenes.find((s) => s.id === step.sceneId);
+      }
+
+      function computeCanonicalSessionSnapshot(deck, upToStepIndex, sessionName) {
+        const decl = deck.sessions[sessionName];
+        let url = decl.initialUrl;
+        let viewport = decl.initialViewport;
+
+        for (let i = 0; i <= upToStepIndex; i++) {
+          const effects = deck.steps[i].sessionEffects?.[sessionName];
+          if (effects?.url) url = effects.url;
+          if (effects?.viewport) viewport = effects.viewport;
+        }
+        return { url, viewport };
+      }
+
+      function createInitialState(deck, keybindings = DEFAULT_KEYBINDINGS) {
+        const sessions = {};
+        for (const [name, decl] of Object.entries(deck.sessions)) {
+          sessions[name] = {
+            name,
+            label: decl.label,
+            currentUrl: decl.initialUrl,
+            expectedUrl: decl.initialUrl,
+            viewport: decl.initialViewport,
+            driftedFromScript: false,
+            lastBridgeMessage: "None yet",
+            liveInteractions: []
+          };
+        }
+
+        const initial = {
+          currentStepIndex: 0,
+          activeSceneId: deck.steps[0].sceneId,
+          focus: {
+            owner: "stage", // "stage" | "session"
+            sessionName: null
+          },
+          paletteOpen: false,
+          transitionMode: "Ready (initial load)",
+          sceneVisuals: {},
+          sessions,
+          undoStack: [],
+          lastExecutedHooks: []
+        };
+
+        applyStepEnterMut(deck, initial, 0, { instant: true });
+        initial.lastExecutedHooks = [
+          { stepIndex: 0, direction: "enter", instant: true, label: deck.steps[0].title }
+        ];
+        return initial;
+      }
+
+      function applyStepEnterMut(deck, state, stepIndex, { instant }) {
+        const step = deck.steps[stepIndex];
+        state.currentStepIndex = stepIndex;
+        state.activeSceneId = step.sceneId;
+
+        if (step.visualSet) {
+          for (const [key, val] of Object.entries(step.visualSet)) {
+            state.sceneVisuals[key] = val;
+          }
+        }
+
+        if (step.sessionEffects) {
+          for (const [sessionName, effects] of Object.entries(step.sessionEffects)) {
+            const session = state.sessions[sessionName];
+            if (!session) continue;
+            if (effects.viewport) {
+              session.viewport = effects.viewport;
+            }
+            if (effects.url) {
+              session.currentUrl = effects.url;
+              session.expectedUrl = effects.url;
+              session.driftedFromScript = false;
+            }
+            if (effects.bridgeEnter) {
+              session.lastBridgeMessage = `${effects.bridgeEnter}${instant ? " (instant)" : ""}`;
+            }
+          }
+        }
+
+        state.lastExecutedHooks.push({
+          stepIndex,
+          direction: "enter",
+          instant,
+          label: step.title
+        });
+      }
+
+      function applyStepBackMut(deck, state, leavingStepIndex, { instant }) {
+        const leavingStep = deck.steps[leavingStepIndex];
+        const targetStepIndex = leavingStepIndex - 1;
+        const targetStep = deck.steps[targetStepIndex];
+
+        if (leavingStep.visualUnset) {
+          for (const key of leavingStep.visualUnset) {
+            delete state.sceneVisuals[key];
+          }
+        }
+
+        if (leavingStep.sessionEffects) {
+          for (const [sessionName, effects] of Object.entries(leavingStep.sessionEffects)) {
+            const session = state.sessions[sessionName];
+            if (!session) continue;
+            const prevCanonical = computeCanonicalSessionSnapshot(deck, targetStepIndex, sessionName);
+
+            if (effects.viewport) {
+              session.viewport = prevCanonical.viewport;
+            }
+            if (effects.url) {
+              session.expectedUrl = prevCanonical.url;
+              // Never forcefully reload or clobber an improvised off-script session unless this step itself owned the URL change
+              if (!session.driftedFromScript) {
+                session.currentUrl = prevCanonical.url;
+              }
+            }
+            if (effects.bridgeBack) {
+              session.lastBridgeMessage = `${effects.bridgeBack}${instant ? " (instant)" : ""}`;
+            }
+          }
+        }
+
+        state.currentStepIndex = targetStepIndex;
+        state.activeSceneId = targetStep.sceneId;
+
+        state.lastExecutedHooks.push({
+          stepIndex: leavingStepIndex,
+          direction: "back",
+          instant,
+          label: leavingStep.title
+        });
+      }
+
+      function reconcileFocusIfSessionHiddenMut(deck, state, changes) {
+        if (state.focus.owner !== "session") return;
+        const activeScene = getSceneForStep(deck, state.currentStepIndex);
+        const stillVisible = activeScene.visibleSessions.includes(state.focus.sessionName);
+        if (!stillVisible) {
+          const oldSession = state.focus.sessionName;
+          state.focus = { owner: "stage", sessionName: null };
+          changes.push(
+            `Focus automatically returned to Stage because Session "${oldSession}" is hidden on Scene "${activeScene.title}".`
+          );
+        }
+      }
+
+      function moveTimelineMut(deck, state, targetStepIndex, { forceInstant }) {
+        const startStep = state.currentStepIndex;
+        const distance = Math.abs(targetStepIndex - startStep);
+        const instant = forceInstant || distance > 1;
+
+        state.lastExecutedHooks = [];
+        state.transitionMode = instant
+          ? `Instant Snap (CSS transitions suppressed across ${distance} step${distance === 1 ? "" : "s"})`
+          : "Animated Transition (normal CSS/JS timing)";
+
+        if (targetStepIndex > startStep) {
+          for (let i = startStep + 1; i <= targetStepIndex; i++) {
+            applyStepEnterMut(deck, state, i, { instant });
+          }
+        } else if (targetStepIndex < startStep) {
+          for (let i = startStep; i > targetStepIndex; i--) {
+            applyStepBackMut(deck, state, i, { instant });
+          }
+        }
+      }
+
+      function resolveKeyPress(state, keyCombo, keybindings = DEFAULT_KEYBINDINGS) {
+        if (keybindings.global[keyCombo]) {
+          return { tier: "global", mappedAction: keybindings.global[keyCombo] };
+        }
+        if (keybindings.stage[keyCombo]) {
+          return { tier: "stage", mappedAction: keybindings.stage[keyCombo] };
+        }
+        return { tier: "none", mappedAction: null };
+      }
+
+      function transition(deck, prevState, action, keybindings = DEFAULT_KEYBINDINGS) {
+        const state = cloneState(prevState);
+        const changes = [];
+
+        if (action.type === "PRESS_KEY") {
+          const { tier, mappedAction } = resolveKeyPress(state, action.key, keybindings);
+          if (!mappedAction) {
+            if (state.focus.owner === "session") {
+              return {
+                state,
+                outcome: {
+                  accepted: true,
+                  summary: `Key "${action.key}" passed straight into focused Session "${state.focus.sessionName}".`,
+                  changes: ["Stage ignored normal typing key while Session holds focus."]
+                }
+              };
+            }
+            return {
+              state,
+              outcome: {
+                accepted: false,
+                summary: `Key "${action.key}" has no Stage binding.`,
+                changes: []
+              }
+            };
+          }
+
+          if (tier === "stage" && state.focus.owner === "session") {
+            state.sessions[state.focus.sessionName].liveInteractions.push(`Received key: ${action.key}`);
+            return {
+              state,
+              outcome: {
+                accepted: false,
+                summary: `Blocked Stage shortcut "${action.key}": Session "${state.focus.sessionName}" currently holds focus, so the key went to the Target App instead of moving the Deck.`,
+                changes: [
+                  `Delivered "${action.key}" to "${state.focus.sessionName}" (use Cmd+Escape to disengage, or Ctrl+Arrow to force-step).`
+                ]
+              }
+            };
+          }
+
+          return transition(deck, state, { ...mappedAction, viaKey: action.key }, keybindings);
+        }
+
+        switch (action.type) {
+          case "STEP_FORWARD": {
+            if (!action.force && state.focus.owner === "session") {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Cannot advance Step normally while Session "${state.focus.sessionName}" holds keyboard focus.`,
+                  changes: ["Disengage Session first (Cmd+Escape) or use Force Step Forward (Ctrl+ArrowRight)."]
+                }
+              };
+            }
+            if (state.currentStepIndex >= deck.steps.length - 1) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: "Already at the final Step of the Deck.",
+                  changes: []
+                }
+              };
+            }
+
+            const prevStep = state.currentStepIndex;
+            const prevScene = state.activeSceneId;
+            state.undoStack.push(prevStep);
+            moveTimelineMut(deck, state, prevStep + 1, { forceInstant: false });
+
+            changes.push(`Advanced from Step ${prevStep + 1} to Step ${state.currentStepIndex + 1} ("${deck.steps[state.currentStepIndex].title}").`);
+            if (state.activeSceneId !== prevScene) {
+              changes.push(`Switched active Scene from "${prevScene}" to "${state.activeSceneId}".`);
+            }
+            if (action.force && state.focus.owner === "session") {
+              changes.push(`Force-stepped globally while Session "${state.focus.sessionName}" was focused.`);
+            }
+            reconcileFocusIfSessionHiddenMut(deck, state, changes);
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: action.force
+                  ? `Force-stepped forward to Step ${state.currentStepIndex + 1}.`
+                  : `Stepped forward to Step ${state.currentStepIndex + 1}.`,
+                changes
+              }
+            };
+          }
+
+          case "STEP_BACK": {
+            if (!action.force && state.focus.owner === "session") {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Cannot step back normally while Session "${state.focus.sessionName}" holds keyboard focus.`,
+                  changes: ["Disengage Session first (Cmd+Escape) or use Force Step Back (Ctrl+ArrowLeft)."]
+                }
+              };
+            }
+            if (state.currentStepIndex <= 0) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: "Already at Step 1 (start of the Deck).",
+                  changes: []
+                }
+              };
+            }
+
+            const prevStep = state.currentStepIndex;
+            const prevScene = state.activeSceneId;
+            state.undoStack.push(prevStep);
+            moveTimelineMut(deck, state, prevStep - 1, { forceInstant: false });
+
+            changes.push(`Stepped back from Step ${prevStep + 1} to Step ${state.currentStepIndex + 1} ("${deck.steps[state.currentStepIndex].title}").`);
+            if (state.activeSceneId !== prevScene) {
+              changes.push(`Returned active Scene from "${prevScene}" to "${state.activeSceneId}" without reloading Sessions.`);
+            }
+            reconcileFocusIfSessionHiddenMut(deck, state, changes);
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: action.force
+                  ? `Force-stepped back to Step ${state.currentStepIndex + 1}.`
+                  : `Stepped back to Step ${state.currentStepIndex + 1}.`,
+                changes
+              }
+            };
+          }
+
+          case "JUMP_TO_BOOKMARK":
+          case "JUMP_BOOKMARK_DIRECTION": {
+            if (!action.bypassFocus && state.focus.owner === "session") {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Bookmark jump ignored while Session "${state.focus.sessionName}" holds keyboard focus.`,
+                  changes: ["Open Command Palette (Cmd+K) or disengage Session (Cmd+Escape) to jump Bookmarks."]
+                }
+              };
+            }
+
+            let targetIndex = action.stepIndex;
+            if (action.type === "JUMP_BOOKMARK_DIRECTION") {
+              const bookmarkedIndices = deck.steps
+                .map((s, idx) => (s.bookmark ? idx : -1))
+                .filter((idx) => idx !== -1);
+
+              if (action.direction === "next") {
+                targetIndex = bookmarkedIndices.find((idx) => idx > state.currentStepIndex);
+              } else {
+                const prevAll = bookmarkedIndices.filter((idx) => idx < state.currentStepIndex);
+                targetIndex = prevAll.length ? prevAll[prevAll.length - 1] : undefined;
+              }
+
+              if (targetIndex === undefined) {
+                return {
+                  state,
+                  outcome: {
+                    accepted: false,
+                    summary: `No ${action.direction === "next" ? "later" : "earlier"} Bookmark exists from Step ${state.currentStepIndex + 1}.`,
+                    changes: []
+                  }
+                };
+              }
+            }
+
+            if (targetIndex === state.currentStepIndex) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Already standing on Bookmark "${deck.steps[targetIndex].bookmark}".`,
+                  changes: []
+                }
+              };
+            }
+
+            const fromStep = state.currentStepIndex;
+            state.undoStack.push(fromStep);
+            moveTimelineMut(deck, state, targetIndex, { forceInstant: true });
+
+            const bmName = deck.steps[targetIndex].bookmark;
+            changes.push(
+              `Snapped from Step ${fromStep + 1} straight to Bookmark "${bmName}" (Step ${targetIndex + 1}), executing ${state.lastExecutedHooks.length} intermediate hook(s) synchronously with { instant: true }.`
+            );
+            reconcileFocusIfSessionHiddenMut(deck, state, changes);
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Jumped instantly to Bookmark "${bmName}" (Step ${targetIndex + 1}).`,
+                changes
+              }
+            };
+          }
+
+          case "UNDO_NAVIGATION": {
+            if (state.focus.owner === "session" && !action.bypassFocus) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Undo ignored because Session "${state.focus.sessionName}" holds focus (keys go to Target App).`,
+                  changes: ["Disengage Session first (Cmd+Escape) to undo Deck navigation."]
+                }
+              };
+            }
+            if (state.undoStack.length === 0) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: "Nothing in presenter navigation history to undo.",
+                  changes: []
+                }
+              };
+            }
+
+            const previousStep = state.undoStack.pop();
+            const fromStep = state.currentStepIndex;
+            const wasJump = Math.abs(previousStep - fromStep) > 1;
+            moveTimelineMut(deck, state, previousStep, { forceInstant: wasJump });
+
+            changes.push(
+              wasJump
+                ? `Undid multi-step jump: snapped directly from Step ${fromStep + 1} back to Step ${previousStep + 1}.`
+                : `Undid single step: reversed transition from Step ${fromStep + 1} to Step ${previousStep + 1}.`
+            );
+            reconcileFocusIfSessionHiddenMut(deck, state, changes);
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Undid navigation back to Step ${previousStep + 1} ("${deck.steps[previousStep].title}").`,
+                changes
+              }
+            };
+          }
+
+          case "ENGAGE_SESSION": {
+            const activeScene = getSceneForStep(deck, state.currentStepIndex);
+            if (!activeScene.visibleSessions.includes(action.sessionName)) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Illegal action: Cannot focus Session "${action.sessionName}" because it is hidden in the background on "${activeScene.title}".`,
+                  changes: ["Only Sessions mounted in the active Scene can capture keyboard focus."]
+                }
+              };
+            }
+
+            state.focus = { owner: "session", sessionName: action.sessionName };
+            state.paletteOpen = false;
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Clicked inside Session "${action.sessionName}" — Session Focus engaged.`,
+                changes: [
+                  "Standard keys (ArrowLeft, ArrowRight, Space, typing) now go 100% to this Target App.",
+                  "Subtle Stage edge indicator shown; press Cmd+Escape to return focus to Stage."
+                ]
+              }
+            };
+          }
+
+          case "DISENGAGE_SESSION": {
+            if (state.focus.owner === "stage") {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: "Stage already holds keyboard focus.",
+                  changes: []
+                }
+              };
+            }
+            const prevSession = state.focus.sessionName;
+            state.focus = { owner: "stage", sessionName: null };
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Disengaged Session "${prevSession}" — Stage Focus restored.`,
+                changes: ["Arrow keys, Space, Undo, and Bookmark shortcuts now drive the Deck again."]
+              }
+            };
+          }
+
+          case "IMPROVISE_IN_SESSION": {
+            const activeScene = getSceneForStep(deck, state.currentStepIndex);
+            const session = state.sessions[action.sessionName];
+            if (!activeScene.visibleSessions.includes(action.sessionName)) {
+              return {
+                state,
+                outcome: {
+                  accepted: false,
+                  summary: `Cannot interact with "${action.sessionName}" while it is off-screen on "${activeScene.title}".`,
+                  changes: []
+                }
+              };
+            }
+
+            state.focus = { owner: "session", sessionName: action.sessionName };
+            if (action.newUrl) {
+              session.currentUrl = action.newUrl;
+              session.driftedFromScript = session.currentUrl !== session.expectedUrl;
+            }
+            if (action.note) {
+              session.liveInteractions.push(action.note);
+            }
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Improvised live inside "${action.sessionName}": ${action.note || action.newUrl}.`,
+                changes: [
+                  `Session "${action.sessionName}" captured keyboard focus.`,
+                  session.driftedFromScript
+                    ? `Session URL (${session.currentUrl}) has drifted from the scripted URL (${session.expectedUrl}); it will stay untouched across Scenes unless a later Step navigates it or you Reset Session.`
+                    : `In-app interaction persisted in memory.`
+                ]
+              }
+            };
+          }
+
+          case "RESET_SESSION": {
+            const session = state.sessions[action.sessionName];
+            const canonical = computeCanonicalSessionSnapshot(deck, state.currentStepIndex, action.sessionName);
+            session.currentUrl = canonical.url;
+            session.expectedUrl = canonical.url;
+            session.viewport = canonical.viewport;
+            session.driftedFromScript = false;
+            session.liveInteractions = [];
+            session.lastBridgeMessage = "Session reset to scripted Step state";
+
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: `Reset Session "${action.sessionName}" to its scripted state for Step ${state.currentStepIndex + 1}.`,
+                changes: [
+                  `Restored URL to ${canonical.url} and viewport to ${canonical.viewport}.`,
+                  "Cleared off-script drift and ad-hoc interaction state."
+                ]
+              }
+            };
+          }
+
+          case "TOGGLE_PALETTE": {
+            state.paletteOpen = !state.paletteOpen;
+            return {
+              state,
+              outcome: {
+                accepted: true,
+                summary: state.paletteOpen
+                  ? "Opened Presenter Command Palette (Cmd+K) — works even if a Session had focus."
+                  : "Closed Presenter Command Palette.",
+                changes: [
+                  state.paletteOpen
+                    ? "From Cmd+K you can jump to any Bookmark or Reset a drifted Session regardless of focus."
+                    : "Returned to presentation view."
+                ]
+              }
+            };
+          }
+
+          default:
+            return {
+              state,
+              outcome: { accepted: false, summary: `Unknown action: ${action.type}`, changes: [] }
+            };
+        }
+      }
+
+      return {
+        DEFAULT_KEYBINDINGS,
+        createInitialState,
+        transition,
+        getSceneForStep
+      };
+    })();
+  </script>
+
+  <!-- =====================================================================
+       THROWAWAY DEMO SHELL (Wires sample Deck, buttons, and walkthroughs)
+       ===================================================================== -->
+  <script>
+    const SAMPLE_DECK = {
+      title: "Acme Commerce Keynote",
+      resolution: "1920x1080",
+      scenes: [
+        {
+          id: "01-intro.html",
+          title: "01-intro.html (Opening Narrative)",
+          visibleSessions: []
+        },
+        {
+          id: "02-checkout.html",
+          title: "02-checkout.html (Live Storefront)",
+          visibleSessions: ["storefront"]
+        },
+        {
+          id: "03-architecture.html",
+          title: "03-architecture.html (Metrics & Proof)",
+          visibleSessions: []
+        },
+        {
+          id: "04-dual-live.html",
+          title: "04-dual-live.html (Storefront + Admin)",
+          visibleSessions: ["storefront", "admin"]
+        }
+      ],
+      sessions: {
+        storefront: {
+          label: "Storefront App",
+          initialUrl: "http://localhost:3000/products",
+          initialViewport: "1440x900 (Desktop)"
+        },
+        admin: {
+          label: "Order Admin App",
+          initialUrl: "http://localhost:4000/orders",
+          initialViewport: "1440x900 (Desktop)"
+        }
+      },
+      steps: [
+        {
+          sceneId: "01-intro.html",
+          title: "Title Card",
+          bookmark: "Opening",
+          visualSet: { "Title Headline": "Visible" },
+          visualUnset: []
+        },
+        {
+          sceneId: "01-intro.html",
+          title: "Reveal Latency Diagram",
+          bookmark: null,
+          visualSet: { "Latency Callout": "Highlighted" },
+          visualUnset: ["Latency Callout"]
+        },
+        {
+          sceneId: "02-checkout.html",
+          title: "Mount Live Storefront",
+          bookmark: "Desktop Store",
+          visualSet: { "Split Narrator Panel": "Visible" },
+          visualUnset: ["Split Narrator Panel"],
+          sessionEffects: {
+            storefront: {
+              url: "http://localhost:3000/products",
+              viewport: "1440x900 (Desktop)"
+            }
+          }
+        },
+        {
+          sceneId: "02-checkout.html",
+          title: "Apply Launch Promo via Bridge",
+          bookmark: null,
+          visualSet: { "Promo Spotlight Ring": "Active" },
+          visualUnset: ["Promo Spotlight Ring"],
+          sessionEffects: {
+            storefront: {
+              bridgeEnter: 'send("apply-promo", { code: "IO50" })',
+              bridgeBack: 'send("clear-promo")'
+            }
+          }
+        },
+        {
+          sceneId: "02-checkout.html",
+          title: "Navigate Storefront to Cart",
+          bookmark: null,
+          visualSet: { "Cart Breakdown Overlay": "Expanded" },
+          visualUnset: ["Cart Breakdown Overlay"],
+          sessionEffects: {
+            storefront: {
+              url: "http://localhost:3000/cart"
+            }
+          }
+        },
+        {
+          sceneId: "02-checkout.html",
+          title: "Morph Storefront to Mobile Viewport",
+          bookmark: "Mobile Checkout",
+          visualSet: { "Device Frame": "iPhone 390x844" },
+          visualUnset: ["Device Frame"],
+          sessionEffects: {
+            storefront: {
+              viewport: "390x844 (Mobile)",
+              bridgeEnter: 'send("open-apple-pay-sheet")',
+              bridgeBack: 'send("close-apple-pay-sheet")'
+            }
+          }
+        },
+        {
+          sceneId: "03-architecture.html",
+          title: "SQL Write-Path Diagram (Apps Hidden)",
+          bookmark: "DB Architecture",
+          visualSet: { "SQL Sequence Diagram": "Visible" },
+          visualUnset: ["SQL Sequence Diagram"]
+        },
+        {
+          sceneId: "04-dual-live.html",
+          title: "Bring Back Storefront + Live Admin",
+          bookmark: "Live Proof",
+          visualSet: { "Dual Live Layout": "Side-by-Side" },
+          visualUnset: ["Dual Live Layout"],
+          sessionEffects: {
+            admin: {
+              url: "http://localhost:4000/orders/live",
+              viewport: "1440x900 (Desktop)",
+              bridgeEnter: 'send("highlight-latest-order")',
+              bridgeBack: 'send("clear-highlight")'
+            }
+          }
+        }
+      ]
+    };
+
+    const WALKTHROUGHS = [
+      {
+        id: "happy-path",
+        name: "1. Happy Path (Desktop → Mobile → Persistent Return)",
+        description:
+          "Walks through a clean presentation: HTML intro, mounting a Desktop Target App, triggering a Bridge event, morphing the same live Session to Mobile, hiding it during an HTML diagram Scene, and bringing it back intact.",
+        steps: [
+          {
+            label: "Advance to Step 2 (Reveal Latency Diagram)",
+            watch: "Scene stays on 01-intro.html; CSS visual state updates.",
+            action: { type: "STEP_FORWARD", force: false }
+          },
+          {
+            label: "Advance to Step 3 (Enter 02-checkout.html)",
+            watch: "Stage switches Scene to 02-checkout.html and mounts Storefront Session at 1440x900 Desktop.",
+            action: { type: "STEP_FORWARD", force: false }
+          },
+          {
+            label: "Advance to Step 4 (Trigger Bridge Promo)",
+            watch: "Storefront stays mounted; Bridge receives apply-promo message.",
+            action: { type: "STEP_FORWARD", force: false }
+          },
+          {
+            label: "Advance to Step 5 & Jump to Mobile Checkout Bookmark",
+            watch: "Snaps to Step 6: Storefront morphs from 1440x900 Desktop to 390x844 Mobile at /cart.",
+            action: { type: "JUMP_BOOKMARK_DIRECTION", direction: "next" }
+          },
+          {
+            label: "Advance to Step 7 (03-architecture.html — Pure HTML)",
+            watch: "Storefront hides in the background WITHOUT unloading; its /cart URL and 390x844 viewport persist.",
+            action: { type: "STEP_FORWARD", force: false }
+          },
+          {
+            label: "Advance to Step 8 (04-dual-live.html — Side-by-Side Proof)",
+            watch: "Storefront reappears right where Step 6 left it (/cart, Mobile) next to Order Admin!",
+            action: { type: "STEP_FORWARD", force: false }
+          }
+        ]
+      },
+      {
+        id: "focus-trap",
+        name: "2. The Text-Input Focus Trap & Escape Hatches",
+        description:
+          "Tests what happens when you click inside a live Target App to type, press ArrowLeft to fix a typo (which MUST NOT move the Deck!), and then use Ctrl+ArrowRight across a Scene where that Session disappears.",
+        steps: [
+          {
+            label: "Jump to 'Desktop Store' Bookmark (Step 3)",
+            watch: "Puts Storefront on Stage with Stage Focus active.",
+            action: { type: "JUMP_TO_BOOKMARK", stepIndex: 2, bypassFocus: true }
+          },
+          {
+            label: "Click inside Storefront search box (Engage Session Focus)",
+            watch: "Focus Owner switches from Stage to Session 'storefront'.",
+            action: { type: "IMPROVISE_IN_SESSION", sessionName: "storefront", note: 'Typed "wireless headphones" in search input' }
+          },
+          {
+            label: "Press ArrowLeft (fixing a typo in the input!)",
+            watch: "BLOCKED from rewinding the Deck! Key goes strictly to Storefront.",
+            action: { type: "PRESS_KEY", key: "ArrowLeft" }
+          },
+          {
+            label: "Press Shift+ArrowRight (Bookmark shortcut while typing)",
+            watch: "BLOCKED from jumping Bookmarks! Stage-tier bindings never hijack focused Target Apps.",
+            action: { type: "PRESS_KEY", key: "Shift+ArrowRight" }
+          },
+          {
+            label: "Jump to Step 6 ('Mobile Checkout') via Cmd+K Palette, keep Storefront focused",
+            watch: "Palette actions bypass focus lock; click Storefront again to test Scene exit next.",
+            action: { type: "JUMP_TO_BOOKMARK", stepIndex: 5, bypassFocus: true }
+          },
+          {
+            label: "Click Storefront on Step 6, then press Ctrl+ArrowRight (Force Step into Scene 3)",
+            watch: "Advances to 03-architecture.html where Storefront is hidden — Focus AUTOMATICALLY returns to Stage so keys aren't trapped in an invisible app!",
+            customRun: () => {
+              dispatchAction({ type: "ENGAGE_SESSION", sessionName: "storefront" });
+              dispatchAction({ type: "PRESS_KEY", key: "Ctrl+ArrowRight" });
+            }
+          }
+        ]
+      },
+      {
+        id: "bookmarks-undo",
+        name: "3. Bookmark Instant-Jump & Accidental Jump Undo",
+        description:
+          "Verifies that jumping forward 5 Steps to a Bookmark doesn't miss intermediate visual/URL setup, and that pressing Undo after an accidental Bookmark jump returns you straight to Step 6 instead of making you click Next 5 times.",
+        steps: [
+          {
+            label: "Jump straight from Step 1 to 'Mobile Checkout' (Step 6)",
+            watch: "Check Executed Hooks below: Steps 2, 3, 4, 5, and 6 all ran synchronously with { instant: true } and CSS transitions suppressed.",
+            action: { type: "JUMP_TO_BOOKMARK", stepIndex: 5, bypassFocus: true }
+          },
+          {
+            label: "Accidentally jump all the way back to 'Opening' (Step 1)",
+            watch: "Rewinds Steps 6 → 2 synchronously with { instant: true }. Oops — wrong Bookmark!",
+            action: { type: "JUMP_TO_BOOKMARK", stepIndex: 0, bypassFocus: true }
+          },
+          {
+            label: "Press Undo (Z) to recover from the accidental jump",
+            watch: "Instead of only moving to Step 2, Undo pops navigation history and snaps right back to Step 6 ('Mobile Checkout')!",
+            action: { type: "PRESS_KEY", key: "Z" }
+          },
+          {
+            label: "Step Back once normally (ArrowLeft → Step 5)",
+            watch: "Single-step reverse uses normal animated timing and runs Step 6's back() hook (viewport returns to 1440x900 Desktop).",
+            action: { type: "PRESS_KEY", key: "ArrowLeft" }
+          }
+        ]
+      },
+      {
+        id: "off-script-drift",
+        name: "4. Going Off-Script in Q&A & Session Reset",
+        description:
+          "Tests audience Q&A improvisation: clicking to an unplanned URL inside Storefront, stepping to another Scene and back (seeing live drift survive), attempting an illegal focus on a hidden Session, and recovering via Reset Session.",
+        steps: [
+          {
+            label: "Jump to 'Mobile Checkout' (Step 6)",
+            watch: "Storefront is scripted to be at http://localhost:3000/cart.",
+            action: { type: "JUMP_TO_BOOKMARK", stepIndex: 5, bypassFocus: true }
+          },
+          {
+            label: "Improvise live: navigate Storefront to /account/danger-zone",
+            watch: "Storefront is flagged 'Drifted from Script' (/account/danger-zone vs expected /cart).",
+            action: {
+              type: "IMPROVISE_IN_SESSION",
+              sessionName: "storefront",
+              newUrl: "http://localhost:3000/account/danger-zone",
+              note: "Clicked into Account Danger Zone during audience Q&A"
+            }
+          },
+          {
+            label: "Disengage Session (Cmd+Escape) and advance to Step 7 (03-architecture.html)",
+            watch: "Storefront moves to background keeping its off-script /account/danger-zone page.",
+            customRun: () => {
+              dispatchAction({ type: "DISENGAGE_SESSION" });
+              dispatchAction({ type: "STEP_FORWARD", force: false });
+            }
+          },
+          {
+            label: "Attempt illegal action: try focusing hidden Storefront while on Scene 3",
+            watch: "Rejected! Background Sessions cannot capture keyboard focus while off-Stage.",
+            action: { type: "ENGAGE_SESSION", sessionName: "storefront" }
+          },
+          {
+            label: "Advance to Step 8 (04-dual-live.html — Storefront returns)",
+            watch: "Because Step 8 doesn't force a new Storefront URL, your improvised /account/danger-zone view is STILL there!",
+            action: { type: "STEP_FORWARD", force: false }
+          },
+          {
+            label: "Click 'Reset Storefront Session' escape hatch",
+            watch: "Snaps Storefront cleanly back to its scripted /cart URL and clears off-script drift.",
+            action: { type: "RESET_SESSION", sessionName: "storefront" }
+          }
+        ]
+      }
+    ];
+
+    let appState = StageMachine.createInitialState(SAMPLE_DECK);
+    let lastOutcome = {
+      accepted: true,
+      summary: "Deck initialized after Preflight succeeded (Step 1 of 8, Stage Focus active).",
+      changes: ["All Sessions running in clean ephemeral browser partitions."]
+    };
+
+    let activeWalkthroughIndex = 0;
+    let currentWalkthroughStep = 0;
+
+    function dispatchAction(action) {
+      const result = StageMachine.transition(SAMPLE_DECK, appState, action);
+      appState = result.state;
+      lastOutcome = result.outcome;
+      renderAll();
+    }
+
+    function resetToCleanDeck(summaryNote) {
+      appState = StageMachine.createInitialState(SAMPLE_DECK);
+      lastOutcome = {
+        accepted: true,
+        summary: summaryNote || "Reset Deck to initial Preflight-ready state (Step 1).",
+        changes: ["Stage holds keyboard focus; all Sessions reset to clean ephemeral state."]
+      };
+      renderAll();
+    }
+
+    function renderStatePanel() {
+      const banner = document.getElementById("outcome-banner");
+      banner.className = `outcome-banner ${lastOutcome.accepted ? "accepted" : "rejected"}`;
+      const changesHtml = lastOutcome.changes.length
+        ? `<ul class="outcome-changes">${lastOutcome.changes.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}</ul>`
+        : "";
+      banner.innerHTML = `
+        <div class="outcome-title">${lastOutcome.accepted ? "Action Applied:" : "Action Blocked:"} ${escapeHtml(lastOutcome.summary)}</div>
+        ${changesHtml}
+      `;
+
+      // Timeline
+      const strip = document.getElementById("timeline-strip");
+      strip.innerHTML = SAMPLE_DECK.steps
+        .map((step, idx) => {
+          const isActive = idx === appState.currentStepIndex;
+          const bm = step.bookmark ? `<span class="bookmark-pill">${escapeHtml(step.bookmark)}</span>` : "";
+          return `
+            <div class="timeline-node ${isActive ? "active" : ""}">
+              <div class="step-num">
+                <span>Step ${idx + 1}</span>
+                ${bm}
+              </div>
+              <div class="scene-tag">${escapeHtml(step.sceneId)}</div>
+              <div class="step-name">${escapeHtml(step.title)}</div>
+            </div>
+          `;
+        })
+        .join("");
+
+      // Core State Fields
+      const currentStep = SAMPLE_DECK.steps[appState.currentStepIndex];
+      const activeScene = StageMachine.getSceneForStep(SAMPLE_DECK, appState.currentStepIndex);
+      const visualsEntries = Object.entries(appState.sceneVisuals);
+      const visualsText = visualsEntries.length
+        ? visualsEntries.map(([k, v]) => `${k}: ${v}`).join(" • ")
+        : "None";
+
+      const isSessionFocused = appState.focus.owner === "session";
+      const grid = document.getElementById("state-grid");
+      grid.innerHTML = `
+        <div class="state-field">
+          <div class="label">Active Scene</div>
+          <div class="value">${escapeHtml(activeScene.id)}</div>
+          <div class="subvalue">Visible Sessions: ${activeScene.visibleSessions.length ? activeScene.visibleSessions.join(", ") : "None (pure HTML Scene)"}</div>
+        </div>
+        <div class="state-field">
+          <div class="label">Current Step &amp; Bookmark</div>
+          <div class="value">Step ${appState.currentStepIndex + 1} of ${SAMPLE_DECK.steps.length}: ${escapeHtml(currentStep.title)}</div>
+          <div class="subvalue">${currentStep.bookmark ? `Bookmark: "${escapeHtml(currentStep.bookmark)}"` : "No Bookmark on this Step"}</div>
+        </div>
+        <div class="state-field ${isSessionFocused ? "focus-session-highlight" : ""}">
+          <div class="label">Keyboard Focus Owner</div>
+          <div class="value">${isSessionFocused ? `Session: "${escapeHtml(appState.focus.sessionName)}"` : "Stage (Deck Navigation Active)"}</div>
+          <div class="subvalue">${isSessionFocused ? "Arrow/Space/Bookmark keys go to Target App!" : "ArrowLeft/Right, Space, Z, Shift+Arrows drive Deck"}</div>
+        </div>
+        <div class="state-field">
+          <div class="label">Transition &amp; Undo Stack</div>
+          <div class="value">${escapeHtml(appState.transitionMode)}</div>
+          <div class="subvalue">Undo history depth: ${appState.undoStack.length} | Cmd+K Palette: ${appState.paletteOpen ? "Open" : "Closed"}</div>
+        </div>
+        <div class="state-field" style="grid-column: 1 / -1;">
+          <div class="label">Active Scene DOM / CSS Visual State</div>
+          <div class="value" style="font-size: 14px;">${escapeHtml(visualsText)}</div>
+        </div>
+      `;
+
+      // Sessions
+      const sessionsGrid = document.getElementById("sessions-grid");
+      sessionsGrid.innerHTML = Object.values(appState.sessions)
+        .map((session) => {
+          const isVisible = activeScene.visibleSessions.includes(session.name);
+          const isFocused = appState.focus.owner === "session" && appState.focus.sessionName === session.name;
+          const interactionsText = session.liveInteractions.length
+            ? session.liveInteractions[session.liveInteractions.length - 1]
+            : "No manual live input yet";
+
+          return `
+            <div class="session-card ${isVisible ? "" : "hidden-session"} ${isFocused ? "focused-session" : ""}">
+              <div class="session-top">
+                <span class="session-name">Session: ${escapeHtml(session.label)} (<code>${escapeHtml(session.name)}</code>)</span>
+                <div class="badge-row">
+                  <span class="status-pill ${isVisible ? "on-stage" : ""}">${isVisible ? "Mounted on Stage" : "Running Hidden in Background"}</span>
+                  ${isFocused ? '<span class="status-pill focused">Focused</span>' : ""}
+                  ${session.driftedFromScript ? '<span class="status-pill drifted">Drifted Off-Script</span>' : ""}
+                </div>
+              </div>
+              <dl class="kv-list">
+                <dt>Current URL</dt>
+                <dd>${escapeHtml(session.currentUrl)}</dd>
+                <dt>Scripted URL</dt>
+                <dd>${escapeHtml(session.expectedUrl)}</dd>
+                <dt>Virtual Viewport</dt>
+                <dd>${escapeHtml(session.viewport)}</dd>
+                <dt>Last Bridge Msg</dt>
+                <dd>${escapeHtml(session.lastBridgeMessage)}</dd>
+                <dt>Live Activity</dt>
+                <dd>${escapeHtml(interactionsText)}</dd>
+              </dl>
+            </div>
+          `;
+        })
+        .join("");
+
+      // Executed Hooks
+      const hooksEl = document.getElementById("hooks-log");
+      const hooksList = appState.lastExecutedHooks
+        .map(
+          (h) =>
+            `Step ${h.stepIndex + 1} <code>${h.direction}({ instant: ${h.instant} })</code> — ${escapeHtml(h.label)}`
+        )
+        .join(" → ");
+      hooksEl.innerHTML = `<strong>Hooks run on last navigation:</strong> ${hooksList || "None"}`;
+    }
+
+    function renderFreePlayControls() {
+      const container = document.getElementById("freeplay-controls");
+      const bookmarkButtons = SAMPLE_DECK.steps
+        .map((s, idx) =>
+          s.bookmark
+            ? `<button data-bm="${idx}">Jump: ${escapeHtml(s.bookmark)} (Step ${idx + 1})</button>`
+            : ""
+        )
+        .join("");
+
+      container.innerHTML = `
+        <div class="control-group">
+          <h3>Stage Navigation (Stage-Only Tier)</h3>
+          <p>Works when Stage holds focus; yielded to Target App when a Session is focused.</p>
+          <div class="btn-row">
+            <button class="primary" id="btn-step-next">Step Forward <span class="kbd">→</span></button>
+            <button id="btn-step-prev">Step Back <span class="kbd">←</span></button>
+            <button id="btn-undo">Undo Navigation <span class="kbd">Z</span></button>
+            <button id="btn-bm-next">Next Bookmark <span class="kbd">Shift+→</span></button>
+            <button id="btn-bm-prev">Prev Bookmark <span class="kbd">Shift+←</span></button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <h3>Global Presenter Overrides (Always Active)</h3>
+          <p>Captured by the Electron window even when your cursor is deep inside a Target App input.</p>
+          <div class="btn-row">
+            <button id="btn-disengage">Disengage Session Focus <span class="kbd">Cmd+Esc</span></button>
+            <button id="btn-force-next">Force Step Forward <span class="kbd">Ctrl+→</span></button>
+            <button id="btn-force-prev">Force Step Back <span class="kbd">Ctrl+←</span></button>
+            <button id="btn-palette">Toggle Palette <span class="kbd">Cmd+K</span></button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <h3>Direct Bookmark Jumps (via Cmd+K Palette)</h3>
+          <p>Snaps instantly across intermediate Steps with CSS transitions suppressed.</p>
+          <div class="btn-row">
+            ${bookmarkButtons}
+          </div>
+        </div>
+
+        <div class="control-group">
+          <h3>Live Target App &amp; Drift Simulator</h3>
+          <p>Simulate clicking into a live Session, typing, navigating off-script, or resetting.</p>
+          <div class="btn-row">
+            <button id="btn-focus-store">Click inside Storefront</button>
+            <button id="btn-focus-admin">Click inside Admin</button>
+            <button id="btn-type-typo">Simulate ArrowLeft inside App</button>
+            <button id="btn-drift-store">Go Off-Script (/account/danger)</button>
+            <button id="btn-reset-store">Reset Storefront Session</button>
+            <button id="btn-reset-deck">Full Deck Restart</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("btn-step-next").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "ArrowRight" });
+      document.getElementById("btn-step-prev").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "ArrowLeft" });
+      document.getElementById("btn-undo").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Z" });
+      document.getElementById("btn-bm-next").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Shift+ArrowRight" });
+      document.getElementById("btn-bm-prev").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Shift+ArrowLeft" });
+
+      document.getElementById("btn-disengage").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Cmd+Escape" });
+      document.getElementById("btn-force-next").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Ctrl+ArrowRight" });
+      document.getElementById("btn-force-prev").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Ctrl+ArrowLeft" });
+      document.getElementById("btn-palette").onclick = () => dispatchAction({ type: "PRESS_KEY", key: "Cmd+K" });
+
+      container.querySelectorAll("button[data-bm]").forEach((btn) => {
+        btn.onclick = () =>
+          dispatchAction({
+            type: "JUMP_TO_BOOKMARK",
+            stepIndex: Number(btn.getAttribute("data-bm")),
+            bypassFocus: true
+          });
+      });
+
+      document.getElementById("btn-focus-store").onclick = () =>
+        dispatchAction({ type: "ENGAGE_SESSION", sessionName: "storefront" });
+      document.getElementById("btn-focus-admin").onclick = () =>
+        dispatchAction({ type: "ENGAGE_SESSION", sessionName: "admin" });
+      document.getElementById("btn-type-typo").onclick = () =>
+        dispatchAction({ type: "PRESS_KEY", key: "ArrowLeft" });
+      document.getElementById("btn-drift-store").onclick = () =>
+        dispatchAction({
+          type: "IMPROVISE_IN_SESSION",
+          sessionName: "storefront",
+          newUrl: "http://localhost:3000/account/danger",
+          note: "Improvised navigation to /account/danger during Q&A"
+        });
+      document.getElementById("btn-reset-store").onclick = () =>
+        dispatchAction({ type: "RESET_SESSION", sessionName: "storefront" });
+      document.getElementById("btn-reset-deck").onclick = () => resetToCleanDeck();
+    }
+
+    function renderWalkthroughs() {
+      const tabsEl = document.getElementById("walkthrough-tabs");
+      tabsEl.innerHTML = WALKTHROUGHS.map(
+        (wt, idx) =>
+          `<button class="tab-btn ${idx === activeWalkthroughIndex ? "active" : ""}" data-wt="${idx}">${escapeHtml(wt.name)}</button>`
+      ).join("");
+
+      tabsEl.querySelectorAll("button[data-wt]").forEach((btn) => {
+        btn.onclick = () => {
+          activeWalkthroughIndex = Number(btn.getAttribute("data-wt"));
+          currentWalkthroughStep = 0;
+          resetToCleanDeck(`Started Walkthrough: "${WALKTHROUGHS[activeWalkthroughIndex].name}" from clean initial state.`);
+        };
+      });
+
+      const wt = WALKTHROUGHS[activeWalkthroughIndex];
+      const box = document.getElementById("walkthrough-content");
+      const rowsHtml = wt.steps
+        .map((step, idx) => {
+          const statusClass =
+            idx < currentWalkthroughStep ? "done" : idx === currentWalkthroughStep ? "current" : "";
+          const btnClass = idx === currentWalkthroughStep ? "primary" : "";
+          return `
+            <div class="wt-step-row ${statusClass}">
+              <div class="wt-step-left">
+                <div class="wt-step-title">Step ${idx + 1}: ${escapeHtml(step.label)}</div>
+                <div class="wt-step-watch">Watch for: ${escapeHtml(step.watch)}</div>
+              </div>
+              <button class="${btnClass}" data-wt-step="${idx}">
+                ${idx < currentWalkthroughStep ? "Run Again" : idx === currentWalkthroughStep ? "Run This Step →" : "Run Step"}
+              </button>
+            </div>
+          `;
+        })
+        .join("");
+
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:12px;">
+          <p class="walkthrough-desc" style="margin:0;">${escapeHtml(wt.description)}</p>
+          <button id="btn-restart-wt" style="white-space:nowrap;">Restart Scenario</button>
+        </div>
+        <div class="walkthrough-steps">${rowsHtml}</div>
+      `;
+
+      document.getElementById("btn-restart-wt").onclick = () => {
+        currentWalkthroughStep = 0;
+        resetToCleanDeck(`Restarted Walkthrough: "${wt.name}".`);
+      };
+
+      box.querySelectorAll("button[data-wt-step]").forEach((btn) => {
+        btn.onclick = () => {
+          const idx = Number(btn.getAttribute("data-wt-step"));
+          const step = wt.steps[idx];
+          currentWalkthroughStep = idx + 1;
+          if (step.customRun) {
+            step.customRun();
+          } else {
+            dispatchAction(step.action);
+          }
+        };
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderAll() {
+      renderStatePanel();
+      renderWalkthroughs();
+    }
+
+    // Physical keyboard shortcut support
+    window.addEventListener("keydown", (e) => {
+      const toggle = document.getElementById("physical-keys-toggle");
+      if (!toggle || !toggle.checked) return;
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+
+      let combo = null;
+      if (e.metaKey && e.key === "Escape") combo = "Cmd+Escape";
+      else if (e.metaKey && e.key.toLowerCase() === "k") combo = "Cmd+K";
+      else if (e.ctrlKey && e.key === "ArrowRight") combo = "Ctrl+ArrowRight";
+      else if (e.ctrlKey && e.key === "ArrowLeft") combo = "Ctrl+ArrowLeft";
+      else if (e.shiftKey && e.key === "ArrowRight") combo = "Shift+ArrowRight";
+      else if (e.shiftKey && e.key === "ArrowLeft") combo = "Shift+ArrowLeft";
+      else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "ArrowRight") combo = "ArrowRight";
+      else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "ArrowLeft") combo = "ArrowLeft";
+      else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === " ") combo = "Space";
+      else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "z") combo = "Z";
+
+      if (combo) {
+        e.preventDefault();
+        dispatchAction({ type: "PRESS_KEY", key: combo });
+      }
+    });
+
+    renderFreePlayControls();
+    renderAll();
+  </script>
+</body>
+</html>
