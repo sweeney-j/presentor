@@ -1,7 +1,7 @@
 import type { LaunchMode } from "../../cli-args.js";
 import type {
   GlobalKeyAction,
-  KeybindingAction,
+  KeybindingUpdate,
   ResolvedKeybindings,
 } from "../../keybindings/keybindings.js";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../../presenter/presenter-view.js";
 import {
   mountStage,
+  syncStageSessionHealthFromPreflight,
   type MountedStageController,
   type SessionHostAdapter,
 } from "../../stage/mount-stage.js";
@@ -25,20 +26,17 @@ import type {
   PreflightStateSnapshot,
 } from "../../stage/types.js";
 
-interface PresentorHostBridge {
+interface PresentorHostApi {
   getMode?(): Promise<LaunchMode>;
   getDeck(): Promise<LoadedDeckBundle>;
   getKeybindings?(): Promise<ResolvedKeybindings>;
-  updateKeybinding?(
-    tier: "global" | "stage",
-    action: KeybindingAction,
-    chords: readonly string[],
-  ): Promise<ResolvedKeybindings>;
+  updateKeybinding?(update: KeybindingUpdate): Promise<ResolvedKeybindings>;
   resetKeybindings?(): Promise<ResolvedKeybindings>;
   onKeybindingsUpdated?(listener: (bindings: ResolvedKeybindings) => void): () => void;
   notifyDisengageSession?(): void;
   onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
   getPreflightState(): Promise<PreflightStateSnapshot>;
+  runPreflight?(): Promise<PreflightStateSnapshot>;
   retryPreflight(): Promise<PreflightStateSnapshot>;
   skipPreflight?(): Promise<PreflightStateSnapshot>;
   onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
@@ -53,6 +51,14 @@ interface PresentorHostBridge {
   onSessionDidNavigate?(
     listener: (data: { sessionName: string; url: string }) => void,
   ): () => void;
+  onSessionDidFailLoad?(
+    listener: (data: {
+      sessionName: string;
+      errorCode: number;
+      errorDescription: string;
+      url: string;
+    }) => void,
+  ): () => void;
   togglePresenterView?(): Promise<boolean>;
   setPresenterViewOpen?(open: boolean): Promise<boolean>;
   onPresenterViewVisibility?(listener: (open: boolean) => void): () => void;
@@ -62,7 +68,7 @@ interface PresentorHostBridge {
 
 declare global {
   interface Window {
-    presentorHost?: PresentorHostBridge;
+    presentorHost?: PresentorHostApi;
   }
 }
 
@@ -70,9 +76,9 @@ async function bootStageRenderer(): Promise<void> {
   const rootEl = document.getElementById("stage-root");
   const maybeHost = window.presentorHost;
   if (!rootEl || !maybeHost) {
-    throw new Error("Presentor Stage host bridge is unavailable.");
+    throw new Error("Presentor Stage host API is unavailable.");
   }
-  const host: PresentorHostBridge = maybeHost;
+  const host: PresentorHostApi = maybeHost;
 
   const [mode, initialDeck, keybindings] = await Promise.all([
     host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
@@ -106,12 +112,21 @@ async function bootStageRenderer(): Promise<void> {
         listener(sessionName, url);
       });
     },
+    onSessionLoadFailed(listener): () => void {
+      if (!host.onSessionDidFailLoad) {
+        return () => {};
+      }
+      return host.onSessionDidFailLoad(({ sessionName, errorDescription, url }) => {
+        listener(sessionName, errorDescription, url);
+      });
+    },
   };
 
   let stageController: MountedStageController | null = null;
   let gateView: PreflightGateView | null = null;
   let mountingStagePromise: Promise<void> | null = null;
   let pendingDevError: DevAuthoringError | null = null;
+  let latestPreflightSnapshot: PreflightStateSnapshot | null = null;
   let updateQueue: Promise<void> = Promise.resolve();
 
   function publishPresenterSnapshot(): void {
@@ -144,12 +159,16 @@ async function bootStageRenderer(): Promise<void> {
           onFocusHostSurface: () => {
             host.notifyDisengageSession?.();
           },
+          onRunPreflight:
+            mode === "dev"
+              ? () => (host.runPreflight ? host.runPreflight() : host.retryPreflight())
+              : undefined,
           onTogglePresenterView: () => {
             void host.togglePresenterView?.();
           },
-          onUpdateKeybinding: async (tier, action, chords) => {
+          onUpdateKeybinding: async (update) => {
             if (host.updateKeybinding) {
-              const updated = await host.updateKeybinding(tier, action, chords);
+              const updated = await host.updateKeybinding(update);
               stageController?.setKeybindings(updated);
             }
           },
@@ -163,6 +182,9 @@ async function bootStageRenderer(): Promise<void> {
             publishPresenterSnapshot();
           },
         });
+        if (latestPreflightSnapshot) {
+          syncStageSessionHealthFromPreflight(stageController, latestPreflightSnapshot);
+        }
         if (pendingDevError) {
           stageController.setDevError(pendingDevError);
           pendingDevError = null;
@@ -176,11 +198,13 @@ async function bootStageRenderer(): Promise<void> {
   }
 
   function handlePreflightSnapshot(state: PreflightStateSnapshot): void {
-    if (state.status === "passed" || state.status === "skipped") {
-      void unlockAndMountStage();
+    latestPreflightSnapshot = state;
+    if (stageController) {
+      syncStageSessionHealthFromPreflight(stageController, state);
       return;
     }
-    if (stageController) {
+    if (state.status === "passed" || state.status === "skipped") {
+      void unlockAndMountStage();
       return;
     }
     if (!gateView) {

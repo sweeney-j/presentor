@@ -1,12 +1,22 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  type WebContents,
+  type WebFrameMain,
+} from "electron";
 import { parseCliArgs, type LaunchMode } from "../cli-args.js";
 import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
 import {
+  applyKeybindingUpdate,
+  createDefaultKeybindingsConfig,
   matchGlobalKeybinding,
   resolveKeybindings,
-  type KeybindingAction,
+  type KeybindingUpdate,
   type RawKeybindingsConfig,
   type ResolvedKeybindings,
 } from "../keybindings/keybindings.js";
@@ -27,24 +37,55 @@ import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveTargetLaunch(): {
+let pendingMacOpenPath: string | undefined;
+app.on("open-file", (event, filePath) => {
+  event.preventDefault();
+  if (filePath.trim().length > 0) {
+    pendingMacOpenPath = filePath.trim();
+  }
+});
+
+async function normalizeDeckTargetPath(candidatePath: string): Promise<string> {
+  const resolved = path.resolve(candidatePath);
+  if (path.basename(resolved) === "deck.json") {
+    return path.dirname(resolved);
+  }
+  try {
+    const stat = await fs.stat(resolved);
+    if (stat.isFile()) {
+      return path.dirname(resolved);
+    }
+  } catch {
+    // Let loadDeckFromDirectory report missing/invalid paths cleanly
+  }
+  return resolved;
+}
+
+function resolveInitialLaunchArgs(): {
   mode: LaunchMode;
-  deckDir: string;
+  deckDir?: string;
   keybindingsPath: string;
+  runPreflight: boolean;
 } {
   if (process.env.PRESENTOR_DECK_DIR) {
     const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
+    const envPreflight =
+      process.env.PRESENTOR_PREFLIGHT === "1" || process.env.PRESENTOR_PREFLIGHT === "true";
     return {
       mode: envMode,
       deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
       keybindingsPath: resolveDefaultKeybindingsPath(),
+      runPreflight: envPreflight,
     };
   }
-  const parsed = parseCliArgs(process.argv.slice(1), process.cwd());
+  const parsed = parseCliArgs(process.argv.slice(1), process.cwd(), {
+    allowMissingDeckDir: true,
+  });
   return {
     mode: parsed.mode,
     deckDir: parsed.deckDir,
     keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
+    runPreflight: Boolean(parsed.runPreflight),
   };
 }
 
@@ -116,7 +157,12 @@ async function createStageWindow(
     frameProcessId: number,
     frameRoutingId: number,
   ): void => {
-    if (isMainFrame || win.isDestroyed() || win.webContents.isDestroyed()) {
+    if (
+      isMainFrame ||
+      url.startsWith("chrome-error://") ||
+      win.isDestroyed() ||
+      win.webContents.isDestroyed()
+    ) {
       return;
     }
     const childFrame = win.webContents.mainFrame.framesInSubtree.find(
@@ -135,12 +181,15 @@ async function createStageWindow(
     (
       _event,
       url,
-      _httpResponseCode,
+      httpResponseCode,
       _httpStatusText,
       isMainFrame,
       frameProcessId,
       frameRoutingId,
     ) => {
+      if (httpResponseCode < 0) {
+        return;
+      }
       emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
     },
   );
@@ -149,6 +198,40 @@ async function createStageWindow(
     "did-navigate-in-page",
     (_event, url, isMainFrame, frameProcessId, frameRoutingId) => {
       emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
+    },
+  );
+
+  win.webContents.on(
+    "did-fail-load",
+    (
+      _event,
+      errorCode,
+      errorDescription,
+      validatedURL,
+      isMainFrame,
+      frameProcessId,
+      frameRoutingId,
+    ) => {
+      // Ignore ERR_ABORTED (-3) caused by superseded navigations
+      if (
+        isMainFrame ||
+        errorCode === -3 ||
+        win.isDestroyed() ||
+        win.webContents.isDestroyed()
+      ) {
+        return;
+      }
+      const childFrame = win.webContents.mainFrame.framesInSubtree.find(
+        (f) => f.processId === frameProcessId && f.routingId === frameRoutingId,
+      );
+      if (childFrame?.name) {
+        win.webContents.send("presentor:session-did-fail-load", {
+          sessionName: childFrame.name,
+          errorCode,
+          errorDescription: errorDescription || `ERR_FAILED (${errorCode})`,
+          url: validatedURL,
+        });
+      }
     },
   );
 
@@ -189,15 +272,33 @@ function broadcastToStageWindows(channel: string, payload: unknown): void {
   }
 }
 
-async function bootstrap(): Promise<void> {
-  const { mode, deckDir, keybindingsPath } = resolveTargetLaunch();
+async function startPresentorApp(): Promise<void> {
+  const { mode, deckDir: cliDeckDir, keybindingsPath, runPreflight } = resolveInitialLaunchArgs();
+
+  let deckDir = cliDeckDir;
+  if (!deckDir) {
+    await app.whenReady();
+    if (pendingMacOpenPath) {
+      deckDir = await normalizeDeckTargetPath(pendingMacOpenPath);
+    } else {
+      const picked = await dialog.showOpenDialog({
+        properties: ["openDirectory"],
+        title: "Open Presentor Deck",
+      });
+      if (picked.canceled || picked.filePaths.length === 0 || !picked.filePaths[0]) {
+        app.quit();
+        return;
+      }
+      deckDir = await normalizeDeckTargetPath(picked.filePaths[0]);
+    }
+  }
+
   const [loadedDeck, initialUserKeybindings] = await Promise.all([
     loadDeckFromDirectory(deckDir),
     loadKeybindingsFile(keybindingsPath),
   ]);
   let deckBundle = loadedDeck;
   let userKeybindings: RawKeybindingsConfig | undefined = initialUserKeybindings;
-  let settingsOverrides: RawKeybindingsConfig = {};
   let resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
 
   let stageWindow: BrowserWindow | null = null;
@@ -243,7 +344,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const preflightController = createPreflightController(deckBundle, {
-    skip: mode === "dev",
+    skip: mode === "dev" && !runPreflight,
     onUpdate: (snapshot) => {
       broadcastToStageWindows("presentor:preflight-update", snapshot);
     },
@@ -256,11 +357,7 @@ async function bootstrap(): Promise<void> {
       initialWatchedFiles: deckBundle.watchedFiles,
       onReload: (nextBundle) => {
         deckBundle = nextBundle;
-        resolvedKeybindings = resolveKeybindings(
-          userKeybindings,
-          nextBundle.keybindings,
-          settingsOverrides,
-        );
+        resolvedKeybindings = resolveKeybindings(userKeybindings, nextBundle.keybindings);
         preflightController.updateDeck(nextBundle);
         broadcastToStageWindows("presentor:dev-deck-update", nextBundle);
       },
@@ -280,60 +377,19 @@ async function bootstrap(): Promise<void> {
 
   ipcMain.handle(
     "presentor:update-keybinding",
-    async (
-      _event,
-      req: { tier: "global" | "stage"; action: KeybindingAction; chords: string[] },
-    ): Promise<ResolvedKeybindings> => {
-      const patch: RawKeybindingsConfig =
-        req.tier === "global"
-          ? { global: { [req.action]: req.chords } }
-          : { stage: { [req.action]: req.chords } };
-      const nextUserResolved = resolveKeybindings(userKeybindings, patch);
-      const persistedUserConfig: RawKeybindingsConfig = {
-        global: { ...nextUserResolved.global },
-        stage: { ...nextUserResolved.stage },
-      };
+    async (_event, update: KeybindingUpdate): Promise<ResolvedKeybindings> => {
+      const persistedUserConfig = applyKeybindingUpdate(userKeybindings, update);
       userKeybindings = persistedUserConfig;
-      settingsOverrides = {
-        global: {
-          ...settingsOverrides.global,
-          ...(req.tier === "global"
-            ? {
-                [req.action]:
-                  nextUserResolved.global[req.action as keyof ResolvedKeybindings["global"]],
-              }
-            : {}),
-        },
-        stage: {
-          ...settingsOverrides.stage,
-          ...(req.tier === "stage"
-            ? {
-                [req.action]:
-                  nextUserResolved.stage[req.action as keyof ResolvedKeybindings["stage"]],
-              }
-            : {}),
-        },
-      };
-
       await saveKeybindingsFile(persistedUserConfig, keybindingsPath);
-      resolvedKeybindings = resolveKeybindings(
-        userKeybindings,
-        deckBundle.keybindings,
-        settingsOverrides,
-      );
+      resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
       broadcastToStageWindows("presentor:keybindings-updated", resolvedKeybindings);
       return resolvedKeybindings;
     },
   );
 
   ipcMain.handle("presentor:reset-keybindings", async (): Promise<ResolvedKeybindings> => {
-    const defaults = resolveKeybindings();
-    const persistedDefaults: RawKeybindingsConfig = {
-      global: { ...defaults.global },
-      stage: { ...defaults.stage },
-    };
+    const persistedDefaults = createDefaultKeybindingsConfig();
     userKeybindings = persistedDefaults;
-    settingsOverrides = {};
     await saveKeybindingsFile(persistedDefaults, keybindingsPath);
     resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
     broadcastToStageWindows("presentor:keybindings-updated", resolvedKeybindings);
@@ -344,6 +400,7 @@ async function bootstrap(): Promise<void> {
     event.sender.focus();
   });
   ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
+  ipcMain.handle("presentor:run-preflight", () => preflightController.retry());
   ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
   ipcMain.handle("presentor:skip-preflight", () => {
     if (mode !== "dev") {
@@ -456,7 +513,7 @@ async function bootstrap(): Promise<void> {
   });
 }
 
-bootstrap().catch((err) => {
+startPresentorApp().catch((err) => {
   console.error("Failed to launch Presentor Stage:", err);
   app.exit(1);
 });

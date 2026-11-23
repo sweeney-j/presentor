@@ -113,6 +113,11 @@ async function startChoreographyServer(): Promise<ChoreographyTestServer> {
           document.getElementById("spa-drift-btn").click();
           return;
         }
+        if (e.data && e.data.type === "simulate-qna-push-state") {
+          history.pushState({}, "", e.data.path);
+          report();
+          return;
+        }
         if (e.data && typeof e.data === "object" && "event" in e.data) {
           window.__postMessages.push(e.data);
           report();
@@ -689,5 +694,136 @@ describe("PresentorRuntime — Step-driven Session choreography, Bridge messagin
     openRuntimes.push(runtime);
 
     expect(() => runtime.stepForward()).toThrow(/Unknown Session "missing-app"/);
+  });
+
+  it("automatically rewinds a non-drifted Session URL on Step Back, Bookmark rewind, and Undo when a Step's enter() navigated without an explicit back() navigate, while preserving drifted URLs and recomputing drift", async () => {
+    const server = await startChoreographyServer();
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Automatic URL Rewind Deck",
+        sessions: {
+          storefront: {
+            url: `${server.origin}/products`,
+            viewport: "1440x900",
+          },
+        },
+        scenes: [{ src: "01-flow.html", bookmark: "Start" }],
+      }),
+      "01-flow.html": `
+        <presentor-session name="storefront"></presentor-session>
+        <script type="module">
+          export default function (scene) {
+            // Step 1 navigates to /cart and intentionally omits back()
+            scene.step({
+              bookmark: "Cart",
+              enter() {
+                scene.session("storefront").navigate("${server.origin}/cart");
+              },
+            });
+
+            // Step 2 navigates to /checkout and intentionally omits back()
+            scene.step({
+              bookmark: "Checkout",
+              enter() {
+                scene.session("storefront").navigate("${server.origin}/checkout");
+              },
+            });
+          }
+        </script>
+      `,
+    });
+
+    const runtime = await PresentorRuntime.open(deckDir);
+    openRuntimes.push(runtime);
+    await flushRuntimeTasks();
+
+    expect(server.pageLoads).toEqual(["/products"]);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+
+    // 1. Advance Step 0 -> Step 1 (/cart) -> Step 2 (/checkout), then Step Back (ArrowLeft) on non-drifted Session:
+    // automatically navigates back to /cart, then /products, keeping drifted === false!
+    runtime.stepForward();
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/cart`);
+
+    runtime.stepForward();
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/checkout`);
+    expect(server.pageLoads).toEqual(["/products", "/cart", "/checkout"]);
+
+    runtime.pressKey("ArrowLeft");
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.scriptedUrl).toBe(`${server.origin}/cart`);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/cart`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+    expect(server.getLatestReport()?.path).toBe("/cart");
+
+    runtime.pressKey("ArrowLeft");
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.scriptedUrl).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+    expect(server.getLatestReport()?.path).toBe("/products");
+
+    // 2. Multi-step Bookmark jump to "Checkout" then backward Bookmark jump to "Start" (and Undo):
+    // snaps straight back to /products without loading intermediate /cart!
+    const loadsBeforeJumps = server.pageLoads.length;
+    runtime.jumpToBookmark("Checkout");
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/checkout`);
+    expect(server.pageLoads.slice(loadsBeforeJumps)).toEqual(["/checkout"]);
+
+    const loadsBeforeRewindJump = server.pageLoads.length;
+    runtime.jumpToBookmark("Start");
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.scriptedUrl).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+    expect(server.pageLoads.slice(loadsBeforeRewindJump)).toEqual(["/products"]);
+
+    // Undo jumps back to "Checkout", then Undo again rewinds back to "Start" (/products)
+    runtime.undo();
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/checkout`);
+    runtime.undo();
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+
+    // 3. When drifted off-script at "Checkout", stepping backward preserves live URL & keeps drifted === true;
+    // when drifted onto /products while at "Cart", rewinding to "Start" preserves /products without reloading & recomputes drifted === false!
+    runtime.jumpToBookmark("Checkout");
+    await flushRuntimeTasks();
+    const frameEl = runtime.getSession("storefront")!.frameElement;
+    frameEl.contentWindow!.postMessage("simulate-qna-spa-drift", "*");
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/account/spa-settings`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(true);
+
+    const loadsWhileDrifted = server.pageLoads.length;
+    runtime.stepBack(); // Checkout -> Cart
+    expect(runtime.getSession("storefront")!.scriptedUrl).toBe(`${server.origin}/cart`);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/account/spa-settings`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(true);
+    expect(server.pageLoads).toHaveLength(loadsWhileDrifted);
+
+    // Now at "Cart" (scriptedUrl = /cart), user manually navigates in-app to /products (drifted relative to /cart),
+    // then steps back to "Start" (scriptedUrl = /products): live /products is preserved with zero reloads and drifted recomputes to false!
+    frameEl.contentWindow!.postMessage(
+      { type: "simulate-qna-push-state", path: "/products" },
+      "*",
+    );
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(true);
+
+    const loadsBeforeMatchStepBack = server.pageLoads.length;
+    runtime.stepBack(); // Cart -> Start (/products)
+    await flushRuntimeTasks();
+    expect(runtime.getSession("storefront")!.scriptedUrl).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.url).toBe(`${server.origin}/products`);
+    expect(runtime.getSession("storefront")!.drifted).toBe(false);
+    expect(server.pageLoads).toHaveLength(loadsBeforeMatchStepBack);
   });
 });

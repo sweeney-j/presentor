@@ -269,6 +269,83 @@ describe("PresentorRuntime — Authoring dev mode, Preflight bypass & in-place h
     expect(isPidAlive(slowPid)).toBe(false);
   });
 
+  it("registers inline Scene <presentor-session name='...' src='...'> in deck.sessions for Preflight readiness and exposes 'Run Preflight' in the Cmd+K Command Palette in dev mode", async () => {
+    const inlinePort = await reserveFreeLocalPort();
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Inline Session & Dev Palette Preflight Deck",
+        preflight: {
+          services: [
+            {
+              name: "inline-service",
+              command: `node ./scripts/inline-server.mjs ${inlinePort}`,
+            },
+          ],
+          timeoutMs: 3000,
+          intervalMs: 30,
+        },
+        scenes: ["01-inline.html"],
+      }),
+      "scripts/inline-server.mjs": `
+        import http from "node:http";
+        const port = Number(process.argv[2]);
+        const server = http.createServer((_req, res) => {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end("<html><body><h1>Inline Ready</h1></body></html>");
+        });
+        server.listen(port, "127.0.0.1");
+      `,
+      "01-inline.html": `
+        <h1>Inline Session Scene</h1>
+        <presentor-session name="inline-app" src="http://127.0.0.1:${inlinePort}/ready" viewport="390x844"></presentor-session>
+      `,
+    });
+
+    const devRuntime = await PresentorRuntime.open(deckDir, { mode: "dev" });
+    openRuntimes.push(devRuntime);
+
+    // Inline <presentor-session> declared only in Scene HTML is registered in deck.sessions
+    expect(devRuntime.deck.sessions["inline-app"]).toEqual({
+      name: "inline-app",
+      url: `http://127.0.0.1:${inlinePort}/ready`,
+      viewport: { width: 390, height: 844 },
+    });
+    expect(devRuntime.preflight.status).toBe("skipped");
+
+    // Open Cmd+K in dev mode -> filter "run preflight" -> Enter triggers Preflight & verifies inline-app readiness!
+    devRuntime.pressKey("Cmd+K");
+    for (const ch of "run preflight") {
+      devRuntime.pressKey(ch);
+    }
+    const runItem = devRuntime.paletteElement!.querySelector<HTMLElement>(
+      '[data-palette-item][data-command-kind="run-preflight"]',
+    );
+    expect(runItem).not.toBeNull();
+    expect(runItem!.textContent).toContain("Run Preflight");
+
+    devRuntime.pressKey("Enter");
+    expect(devRuntime.paletteOpen).toBe(false);
+
+    const completed = await vi.waitFor(async () => {
+      const snap = await devRuntime.waitForPreflight();
+      expect(snap.status).toBe("passed");
+      return snap;
+    });
+    expect(completed.readiness["inline-app"]?.ready).toBe(true);
+    await devRuntime.close();
+    openRuntimes.pop();
+
+    // In Present Mode, Preflight runs automatically on startup (verifying inline-app) and Cmd+K does NOT show dev-only "Run Preflight"
+    const presentRuntime = await PresentorRuntime.open(deckDir, { mode: "present" });
+    openRuntimes.push(presentRuntime);
+    expect(presentRuntime.preflight.status).toBe("passed");
+    expect(presentRuntime.preflight.readiness["inline-app"]?.ready).toBe(true);
+    presentRuntime.pressKey("Cmd+K");
+    expect(
+      presentRuntime.paletteElement!.querySelector('[data-command-kind="run-preflight"]'),
+    ).toBeNull();
+  });
+
   it("hot-reloads edited Scene HTML, scoped CSS, linked stylesheets, imported ES modules, and deck.json in place while preserving/clamping Step index with { instant: true }", async () => {
     const deckDir = await createDeckFixture({
       "deck.json": JSON.stringify({

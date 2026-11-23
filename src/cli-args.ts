@@ -2,19 +2,44 @@ import path from "node:path";
 
 export type LaunchMode = "present" | "dev";
 
+export interface ParseCliOptions {
+  allowMissingDeckDir?: boolean;
+}
+
 export interface ParsedCliInvocation {
   mode: LaunchMode;
   deckDir: string;
   keybindingsPath?: string;
+  runPreflight?: boolean;
+}
+
+export interface OptionalDeckCliInvocation {
+  mode: LaunchMode;
+  deckDir?: string;
+  keybindingsPath?: string;
+  runPreflight?: boolean;
 }
 
 export function parseCliArgs(
   argv: readonly string[],
+  cwd?: string,
+  options?: { allowMissingDeckDir?: false },
+): ParsedCliInvocation;
+export function parseCliArgs(
+  argv: readonly string[],
+  cwd: string | undefined,
+  options: { allowMissingDeckDir: true },
+): OptionalDeckCliInvocation;
+export function parseCliArgs(
+  argv: readonly string[],
   cwd: string = process.cwd(),
-): ParsedCliInvocation {
+  options: ParseCliOptions = {},
+): ParsedCliInvocation | OptionalDeckCliInvocation {
   let mode: LaunchMode = "present";
   let deckArg: string | undefined;
   let keybindingsArg: string | undefined;
+  let runPreflight = false;
+  let allowEmptyFlag = Boolean(options.allowMissingDeckDir);
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
@@ -51,13 +76,25 @@ export function parseCliArgs(
       }
       continue;
     }
+    if (token === "--preflight" || token === "--run-preflight") {
+      runPreflight = true;
+      continue;
+    }
+    if (token === "--allow-empty") {
+      allowEmptyFlag = true;
+      continue;
+    }
     if (token.startsWith("-")) {
       continue;
     }
-    if (token.endsWith("electron/main.js") || token.endsWith("electron\\main.js")) {
+    if (
+      token === "." ||
+      token.endsWith("electron/main.js") ||
+      token.endsWith("electron\\main.js")
+    ) {
       continue;
     }
-    if ((token === "dev" || token === "present") && !deckArg && i + 1 < argv.length) {
+    if ((token === "dev" || token === "present") && !deckArg && (i + 1 < argv.length || allowEmptyFlag)) {
       mode = token;
       continue;
     }
@@ -67,6 +104,13 @@ export function parseCliArgs(
   }
 
   if (!deckArg) {
+    if (allowEmptyFlag) {
+      return {
+        mode,
+        ...(keybindingsArg ? { keybindingsPath: path.resolve(cwd, keybindingsArg) } : {}),
+        ...(runPreflight ? { runPreflight: true } : {}),
+      };
+    }
     throw new Error("Usage: presentor [dev] <deck-dir>");
   }
 
@@ -74,5 +118,6 @@ export function parseCliArgs(
     mode,
     deckDir: path.resolve(cwd, deckArg),
     ...(keybindingsArg ? { keybindingsPath: path.resolve(cwd, keybindingsArg) } : {}),
+    ...(runPreflight ? { runPreflight: true } : {}),
   };
 }

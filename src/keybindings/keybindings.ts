@@ -15,6 +15,18 @@ export type KeybindingAction = GlobalKeyAction | StageKeyAction;
 
 export type RawKeyChordSpec = string | readonly string[] | null;
 
+export type KeybindingUpdate =
+  | {
+      readonly tier: "global";
+      readonly action: GlobalKeyAction;
+      readonly chords: RawKeyChordSpec;
+    }
+  | {
+      readonly tier: "stage";
+      readonly action: StageKeyAction;
+      readonly chords: RawKeyChordSpec;
+    };
+
 export interface RawKeybindingsConfig {
   global?: Partial<Record<GlobalKeyAction, RawKeyChordSpec>>;
   stage?: Partial<Record<StageKeyAction, RawKeyChordSpec>>;
@@ -43,6 +55,10 @@ export const STAGE_KEY_ACTIONS: readonly StageKeyAction[] = [
   "nextBookmark",
   "prevBookmark",
 ];
+
+export function isGlobalKeyAction(action: KeybindingAction): action is GlobalKeyAction {
+  return (GLOBAL_KEY_ACTIONS as readonly string[]).includes(action);
+}
 
 const MODIFIER_ONLY_KEYS = new Set([
   "meta",
@@ -422,4 +438,32 @@ export function matchGlobalKeybinding(
     return { action: matched.action, chord: matched.chord };
   }
   return null;
+}
+
+export function keybindingUpdateToPatch(update: KeybindingUpdate): RawKeybindingsConfig {
+  return update.tier === "global"
+    ? { global: { [update.action]: update.chords } }
+    : { stage: { [update.action]: update.chords } };
+}
+
+export function applyKeybindingUpdate(
+  currentUserConfig: RawKeybindingsConfig | undefined,
+  update: KeybindingUpdate,
+): RawKeybindingsConfig {
+  const nextUserResolved = resolveKeybindings(
+    currentUserConfig,
+    keybindingUpdateToPatch(update),
+  );
+  return {
+    global: { ...nextUserResolved.global },
+    stage: { ...nextUserResolved.stage },
+  };
+}
+
+export function createDefaultKeybindingsConfig(): RawKeybindingsConfig {
+  const defaults = resolveKeybindings();
+  return {
+    global: { ...defaults.global },
+    stage: { ...defaults.stage },
+  };
 }

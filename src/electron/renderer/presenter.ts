@@ -5,7 +5,7 @@ import {
   type PresenterStateSnapshot,
 } from "../../presenter/presenter-view.js";
 
-interface PresenterWindowHostBridge {
+interface PresenterWindowHostApi {
   getPresenterState?(): Promise<PresenterStateSnapshot | null>;
   onPresenterState?(listener: (state: PresenterStateSnapshot) => void): () => void;
   sendPresenterAction?(action: PresenterAction): void;
@@ -33,9 +33,9 @@ const FALLBACK_STATE: PresenterStateSnapshot = {
 
 async function bootPresenterWindow(): Promise<void> {
   const rootEl = document.getElementById("presenter-root");
-  const host = (window as unknown as { presentorHost?: PresenterWindowHostBridge }).presentorHost;
+  const host = (window as unknown as { presentorHost?: PresenterWindowHostApi }).presentorHost;
   if (!rootEl || !host) {
-    throw new Error("Presentor Presenter View host bridge is unavailable.");
+    throw new Error("Presentor Presenter View host API is unavailable.");
   }
 
   const initial = (await host.getPresenterState?.()) ?? FALLBACK_STATE;

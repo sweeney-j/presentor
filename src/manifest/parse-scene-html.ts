@@ -150,54 +150,7 @@ function scanTopLevelNodes(html: string): TopLevelNode[] {
     }
 
     // Normal element: track nesting depth of same tagName (skipping comments and raw tags)
-    let depth = 1;
-    let cursor = openEnd + 1;
-    let innerEnd = len;
-    let outerEnd = len;
-
-    while (cursor < len && depth > 0) {
-      const nextLt = html.indexOf("<", cursor);
-      if (nextLt === -1) {
-        cursor = len;
-        break;
-      }
-      if (html.startsWith("<!--", nextLt)) {
-        const cEnd = html.indexOf("-->", nextLt + 4);
-        cursor = cEnd === -1 ? len : cEnd + 3;
-        continue;
-      }
-      const nextGt = findTagEnd(html, nextLt);
-      const tagStr = html.slice(nextLt, nextGt + 1);
-
-      const closeTagMatch = /^<\/([a-zA-Z0-9:-]+)\s*>$/.exec(tagStr);
-      if (closeTagMatch) {
-        if (closeTagMatch[1]!.toLowerCase() === tagName) {
-          depth--;
-          if (depth === 0) {
-            innerEnd = nextLt;
-            outerEnd = nextGt + 1;
-            break;
-          }
-        }
-        cursor = nextGt + 1;
-        continue;
-      }
-
-      const nestedOpenMatch = /^<([a-zA-Z0-9:-]+)/.exec(tagStr);
-      if (nestedOpenMatch) {
-        const nestedTag = nestedOpenMatch[1]!.toLowerCase();
-        if (nestedTag === "script" || nestedTag === "style") {
-          const rawCloseRe = new RegExp(`</${nestedTag}\\s*>`, "i");
-          const rawMatch = rawCloseRe.exec(html.slice(nextGt + 1));
-          cursor = rawMatch ? nextGt + 1 + rawMatch.index + rawMatch[0].length : len;
-          continue;
-        }
-        if (nestedTag === tagName && !tagStr.endsWith("/>") && !VOID_ELEMENTS.has(nestedTag)) {
-          depth++;
-        }
-      }
-      cursor = nextGt + 1;
-    }
+    const { innerEnd, outerEnd } = findMatchingElementClose(html, tagName, openEnd + 1);
 
     nodes.push({
       kind: "element",
@@ -517,4 +470,48 @@ export function splitHtmlIntoSceneBlocks(rawHtml: string): ParsedRawSceneBlock[]
       html: combinedHtml,
     };
   });
+}
+
+export interface InlineSessionSlotDeclaration {
+  name: string;
+  src: string;
+  viewport?: string;
+}
+
+export function extractInlineSessionSlots(cleanHtml: string): InlineSessionSlotDeclaration[] {
+  const found: InlineSessionSlotDeclaration[] = [];
+  let i = 0;
+  const len = cleanHtml.length;
+
+  while (i < len) {
+    const lt = cleanHtml.indexOf("<", i);
+    if (lt === -1) {
+      break;
+    }
+    if (cleanHtml.startsWith("<!--", lt)) {
+      const endC = cleanHtml.indexOf("-->", lt + 4);
+      i = endC === -1 ? len : endC + 3;
+      continue;
+    }
+    const openEnd = findTagEnd(cleanHtml, lt);
+    const openTag = cleanHtml.slice(lt, openEnd + 1);
+    const tagMatch = /^<([a-zA-Z0-9:-]+)/.exec(openTag);
+    if (tagMatch && tagMatch[1]!.toLowerCase() === "presentor-session") {
+      const attrs = parseAttributes(openTag);
+      const src = (attrs["src"] ?? "").trim();
+      const name = (
+        attrs["name"]?.trim() ||
+        attrs["data-session-name"]?.trim() ||
+        attrs["id"]?.trim() ||
+        src
+      ).trim();
+      if (name) {
+        const viewport = attrs["viewport"]?.trim() || undefined;
+        found.push({ name, src, viewport });
+      }
+    }
+    i = openEnd + 1;
+  }
+
+  return found;
 }

@@ -567,4 +567,150 @@ describe("PresentorRuntime — <presentor-session> persistent Stage host layer &
     expect(runtime.getSession("adhoc")!.viewport).toEqual({ width: 390, height: 844 });
     expect(targetApp.pageLoads).toEqual(["/inline-one", "/inline-two"]);
   });
+
+  it("continuously syncs <presentor-session> host geometry via requestAnimationFrame while CSS transitions or animations are active inside the Stage and stops cleanly on completion or close", async () => {
+    const targetApp = await startTargetAppServer();
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        sessions: {
+          live: {
+            url: `${targetApp.origin}/animated`,
+            viewport: "1440x900",
+          },
+        },
+        scenes: ["01-animated.html"],
+      }),
+      "01-animated.html": `
+        <div class="rig">
+          <presentor-session id="anim-slot" name="live"></presentor-session>
+        </div>
+      `,
+    });
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const canceledIds = new Set<number>();
+    let nextRafId = 1;
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
+      const id = nextRafId++;
+      rafQueue.push((ts) => {
+        if (!canceledIds.has(id)) {
+          cb(ts);
+        }
+      });
+      return id;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number): void => {
+      canceledIds.add(id);
+    }) as typeof window.cancelAnimationFrame;
+
+    const flushNextAnimationFrame = (timestamp = 16): number => {
+      const batch = rafQueue.splice(0);
+      for (const fn of batch) {
+        fn(timestamp);
+      }
+      return batch.length;
+    };
+
+    try {
+      const runtime = await PresentorRuntime.open(deckDir, {
+        viewport: { width: 1920, height: 1080 },
+      });
+      openRuntimes.push(runtime);
+      await waitForHappyDomTasks();
+
+      const slotEl = runtime.activeScene.element.querySelector<HTMLElement>("#anim-slot")!;
+      const rigEl = runtime.activeScene.element.querySelector<HTMLElement>(".rig")!;
+      const hostEl = runtime.getSession("live")!.hostElement;
+
+      let animatedLeft = 100;
+      let animatedTop = 80;
+      let animatedWidth = 720;
+      let animatedHeight = 450;
+
+      runtime.stageElement.getBoundingClientRect = () =>
+        ({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: 1920,
+          bottom: 1080,
+          width: 1920,
+          height: 1080,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      slotEl.getBoundingClientRect = () =>
+        ({
+          x: animatedLeft,
+          y: animatedTop,
+          left: animatedLeft,
+          top: animatedTop,
+          right: animatedLeft + animatedWidth,
+          bottom: animatedTop + animatedHeight,
+          width: animatedWidth,
+          height: animatedHeight,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      // Baseline before transition starts: without any transition event, changing interpolated rect does not schedule rAF
+      rafQueue.length = 0;
+      animatedLeft = 140;
+      expect(rafQueue).toHaveLength(0);
+
+      // 1. Start a CSS transition on `.rig`: rAF loop syncs hostElement geometry on every frame!
+      rigEl.dispatchEvent(new window.Event("transitionrun", { bubbles: true }));
+      expect(rafQueue.length).toBeGreaterThan(0);
+
+      animatedLeft = 220;
+      animatedTop = 110;
+      flushNextAnimationFrame(16);
+      expect(hostEl.style.left).toBe("220px");
+      expect(hostEl.style.top).toBe("110px");
+
+      // Next frame continues syncing while transition remains active (and transitionstart for the same element doesn't leak duplicate loops)
+      rigEl.dispatchEvent(new window.Event("transitionstart", { bubbles: true }));
+      animatedLeft = 360;
+      animatedWidth = 1440;
+      animatedHeight = 900;
+      flushNextAnimationFrame(32);
+      expect(hostEl.style.left).toBe("360px");
+      expect(hostEl.style.width).toBe("1440px");
+      expect(hostEl.style.height).toBe("900px");
+
+      // 2. Finish CSS transition: performs final resting sync and stops scheduling rAF frames
+      animatedLeft = 480;
+      rigEl.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
+      expect(hostEl.style.left).toBe("480px");
+      flushNextAnimationFrame(48);
+      expect(rafQueue).toHaveLength(0);
+
+      // 3. CSS @keyframes animation (`animationstart` -> `animationend`) also drives rAF sync and stops on `animationend`
+      slotEl.dispatchEvent(new window.Event("animationstart", { bubbles: true }));
+      animatedTop = 200;
+      flushNextAnimationFrame(64);
+      expect(hostEl.style.top).toBe("200px");
+
+      animatedTop = 260;
+      slotEl.dispatchEvent(new window.Event("animationend", { bubbles: true }));
+      expect(hostEl.style.top).toBe("260px");
+      flushNextAnimationFrame(80);
+      expect(rafQueue).toHaveLength(0);
+
+      // 4. Closing runtime mid-transition cancels pending rAF cleanly
+      rigEl.dispatchEvent(new window.Event("transitionrun", { bubbles: true }));
+      expect(rafQueue.length).toBeGreaterThan(0);
+      await runtime.close();
+      openRuntimes.pop();
+      animatedLeft = 999;
+      flushNextAnimationFrame(96);
+      expect(hostEl.style.left).toBe("480px");
+      expect(rafQueue).toHaveLength(0);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
+  });
 });
