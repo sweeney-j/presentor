@@ -53,6 +53,7 @@ export {
 export {
   computeStageLayout,
   mountStage,
+  toDevAuthoringError,
   type MountStageOptions,
   type MountedStageController,
   type SessionHostAdapter,
@@ -67,6 +68,7 @@ export {
 } from "./stage/session-viewport.js";
 export type {
   BookmarkSummary,
+  DevAuthoringError,
   FocusState,
   LoadedDeckBundle,
   LoadedSceneDefinition,
@@ -98,6 +100,7 @@ export {
   DEFAULT_PREFLIGHT_INTERVAL_MS,
   DEFAULT_PREFLIGHT_TIMEOUT_MS,
   loadDeckFromDirectory,
+  type LoadDeckOptions,
   type RawDeckManifest,
   type RawPreflightManifest,
   type RawPreflightServiceEntry,
@@ -109,3 +112,8 @@ export {
   type PreflightController,
   type PreflightControllerOptions,
 } from "./preflight/preflight-runner.js";
+export {
+  createDeckWatcher,
+  type DeckWatcher,
+  type DeckWatcherOptions,
+} from "./dev/deck-watcher.js";

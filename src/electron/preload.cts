@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { LaunchMode } from "../cli-args.js";
 import type {
   GlobalKeyAction,
   KeybindingAction,
@@ -8,9 +9,14 @@ import type {
   PresenterAction,
   PresenterStateSnapshot,
 } from "../presenter/presenter-view.js";
-import type { LoadedDeckBundle, PreflightStateSnapshot } from "../stage/types.js";
+import type {
+  DevAuthoringError,
+  LoadedDeckBundle,
+  PreflightStateSnapshot,
+} from "../stage/types.js";
 
 contextBridge.exposeInMainWorld("presentorHost", {
+  getMode: (): Promise<LaunchMode> => ipcRenderer.invoke("presentor:get-launch-mode"),
   getDeck: (): Promise<LoadedDeckBundle> => ipcRenderer.invoke("presentor:get-deck"),
   getKeybindings: (): Promise<ResolvedKeybindings> =>
     ipcRenderer.invoke("presentor:get-keybindings"),
@@ -47,6 +53,8 @@ contextBridge.exposeInMainWorld("presentorHost", {
     ipcRenderer.invoke("presentor:get-preflight-state"),
   retryPreflight: (): Promise<PreflightStateSnapshot> =>
     ipcRenderer.invoke("presentor:retry-preflight"),
+  skipPreflight: (): Promise<PreflightStateSnapshot> =>
+    ipcRenderer.invoke("presentor:skip-preflight"),
   onPreflightUpdate: (listener: (state: PreflightStateSnapshot) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: PreflightStateSnapshot): void => {
       listener(state);
@@ -54,6 +62,24 @@ contextBridge.exposeInMainWorld("presentorHost", {
     ipcRenderer.on("presentor:preflight-update", handler);
     return () => {
       ipcRenderer.removeListener("presentor:preflight-update", handler);
+    };
+  },
+  onDevDeckUpdate: (listener: (deck: LoadedDeckBundle) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, deck: LoadedDeckBundle): void => {
+      listener(deck);
+    };
+    ipcRenderer.on("presentor:dev-deck-update", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:dev-deck-update", handler);
+    };
+  },
+  onDevDeckError: (listener: (error: DevAuthoringError) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, error: DevAuthoringError): void => {
+      listener(error);
+    };
+    ipcRenderer.on("presentor:dev-deck-error", handler);
+    return () => {
+      ipcRenderer.removeListener("presentor:dev-deck-error", handler);
     };
   },
   dispatchSessionCustomEvent: (

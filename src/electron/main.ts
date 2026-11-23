@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from "electron";
 import { parseCliArgs, type LaunchMode } from "../cli-args.js";
+import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
 import {
   matchGlobalKeybinding,
   resolveKeybindings,
@@ -20,6 +21,7 @@ import type {
   PresenterAction,
   PresenterStateSnapshot,
 } from "../presenter/presenter-view.js";
+import { toDevAuthoringError } from "../stage/mount-stage.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
 import { createEphemeralStageSession } from "./session-partition.js";
 
@@ -60,7 +62,7 @@ function findChildFrameByName(
 
 async function createStageWindow(
   _deckBundle: LoadedDeckBundle,
-  getKeybindings: () => ResolvedKeybindings,
+  getResolvedKeybindings: () => ResolvedKeybindings,
 ): Promise<BrowserWindow> {
   const stageSession = createEphemeralStageSession();
 
@@ -96,7 +98,7 @@ async function createStageWindow(
         altKey: input.alt,
         shiftKey: input.shift,
       },
-      getKeybindings(),
+      getResolvedKeybindings(),
     );
     if (!matched) {
       return;
@@ -179,12 +181,21 @@ async function createPresenterViewWindow(deckBundle: LoadedDeckBundle): Promise<
   return win;
 }
 
+function broadcastToStageWindows(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const { mode, deckDir, keybindingsPath } = resolveTargetLaunch();
-  const [deckBundle, initialUserKeybindings] = await Promise.all([
+  const [loadedDeck, initialUserKeybindings] = await Promise.all([
     loadDeckFromDirectory(deckDir),
     loadKeybindingsFile(keybindingsPath),
   ]);
+  let deckBundle = loadedDeck;
   let userKeybindings: RawKeybindingsConfig | undefined = initialUserKeybindings;
   let settingsOverrides: RawKeybindingsConfig = {};
   let resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
@@ -192,14 +203,6 @@ async function bootstrap(): Promise<void> {
   let stageWindow: BrowserWindow | null = null;
   let presenterWindow: BrowserWindow | null = null;
   let latestPresenterState: PresenterStateSnapshot | null = null;
-
-  function broadcastToWindows(channel: string, payload: unknown): void {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-        win.webContents.send(channel, payload);
-      }
-    }
-  }
 
   function notifyStagePresenterVisibility(open: boolean): void {
     if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) {
@@ -242,10 +245,36 @@ async function bootstrap(): Promise<void> {
   const preflightController = createPreflightController(deckBundle, {
     skip: mode === "dev",
     onUpdate: (snapshot) => {
-      broadcastToWindows("presentor:preflight-update", snapshot);
+      broadcastToStageWindows("presentor:preflight-update", snapshot);
     },
   });
 
+  let deckWatcher: DeckWatcher | null = null;
+  if (mode === "dev") {
+    deckWatcher = createDeckWatcher({
+      deckDir,
+      initialWatchedFiles: deckBundle.watchedFiles,
+      onReload: (nextBundle) => {
+        deckBundle = nextBundle;
+        resolvedKeybindings = resolveKeybindings(
+          userKeybindings,
+          nextBundle.keybindings,
+          settingsOverrides,
+        );
+        preflightController.updateDeck(nextBundle);
+        broadcastToStageWindows("presentor:dev-deck-update", nextBundle);
+      },
+      onError: (err) => {
+        const maybeErrno = err as NodeJS.ErrnoException | undefined;
+        broadcastToStageWindows(
+          "presentor:dev-deck-error",
+          toDevAuthoringError(err, maybeErrno?.path),
+        );
+      },
+    });
+  }
+
+  ipcMain.handle("presentor:get-launch-mode", () => mode);
   ipcMain.handle("presentor:get-deck", () => deckBundle);
   ipcMain.handle("presentor:get-keybindings", () => resolvedKeybindings);
 
@@ -292,7 +321,7 @@ async function bootstrap(): Promise<void> {
         deckBundle.keybindings,
         settingsOverrides,
       );
-      broadcastToWindows("presentor:keybindings-updated", resolvedKeybindings);
+      broadcastToStageWindows("presentor:keybindings-updated", resolvedKeybindings);
       return resolvedKeybindings;
     },
   );
@@ -307,7 +336,7 @@ async function bootstrap(): Promise<void> {
     settingsOverrides = {};
     await saveKeybindingsFile(persistedDefaults, keybindingsPath);
     resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
-    broadcastToWindows("presentor:keybindings-updated", resolvedKeybindings);
+    broadcastToStageWindows("presentor:keybindings-updated", resolvedKeybindings);
     return resolvedKeybindings;
   });
 
@@ -316,6 +345,12 @@ async function bootstrap(): Promise<void> {
   });
   ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
   ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
+  ipcMain.handle("presentor:skip-preflight", () => {
+    if (mode !== "dev") {
+      throw new Error("Preflight is mandatory in present mode and cannot be skipped.");
+    }
+    return preflightController.skip();
+  });
 
   ipcMain.handle("presentor:toggle-presenter-view", async (): Promise<boolean> => {
     const currentlyOpen = Boolean(presenterWindow && !presenterWindow.isDestroyed());
@@ -399,7 +434,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     cleanupStarted = true;
-    void preflightController.close().finally(() => {
+    void Promise.all([deckWatcher?.close(), preflightController.close()]).finally(() => {
       cleanupFinished = true;
       app.quit();
     });

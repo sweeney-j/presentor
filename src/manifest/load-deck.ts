@@ -253,6 +253,7 @@ async function inlineRelativeModuleImports(
   code: string,
   importerFilePath: string,
   cache: Map<string, string>,
+  trackedFiles: Set<string>,
 ): Promise<string> {
   const importerDir = path.dirname(importerFilePath);
   const importRegex =
@@ -274,10 +275,16 @@ async function inlineRelativeModuleImports(
     const matchStart = match.index ?? 0;
 
     const resolvedDepPath = path.resolve(importerDir, relSpecifier);
+    trackedFiles.add(resolvedDepPath);
     let dataUrl = cache.get(resolvedDepPath);
     if (!dataUrl) {
       const rawDepCode = await fs.readFile(resolvedDepPath, "utf8");
-      const transformedDep = await inlineRelativeModuleImports(rawDepCode, resolvedDepPath, cache);
+      const transformedDep = await inlineRelativeModuleImports(
+        rawDepCode,
+        resolvedDepPath,
+        cache,
+        trackedFiles,
+      );
       const withSourceUrl = `${transformedDep}\n//# sourceURL=${pathToFileURL(resolvedDepPath).href}\n`;
       dataUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(withSourceUrl)}`;
       cache.set(resolvedDepPath, dataUrl);
@@ -292,11 +299,26 @@ async function inlineRelativeModuleImports(
   return rewritten;
 }
 
-export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeckBundle> {
+export interface LoadDeckOptions {
+  trackedFiles?: Set<string>;
+}
+
+export async function loadDeckFromDirectory(
+  deckDir: string,
+  options: LoadDeckOptions = {},
+): Promise<LoadedDeckBundle> {
   const resolvedDir = path.resolve(deckDir);
+  const trackedFiles = options.trackedFiles ?? new Set<string>();
   const manifestPath = path.join(resolvedDir, "deck.json");
+  trackedFiles.add(manifestPath);
   const rawManifestText = await fs.readFile(manifestPath, "utf8");
-  const manifest = JSON.parse(rawManifestText) as RawDeckManifest;
+  let manifest: RawDeckManifest;
+  try {
+    manifest = JSON.parse(rawManifestText) as RawDeckManifest;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid JSON in ${manifestPath}: ${detail}`);
+  }
 
   const stage = resolveStageDimensions(manifest);
   const sessions = resolveSessionDefinitions(manifest);
@@ -309,6 +331,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
     const normalized: RawSceneManifestEntry =
       typeof entry === "string" ? { src: entry } : entry;
     const scenePath = path.resolve(resolvedDir, normalized.src);
+    trackedFiles.add(scenePath);
     const rawHtml = await fs.readFile(scenePath, "utf8");
     const blocks = splitHtmlIntoSceneBlocks(rawHtml);
 
@@ -328,6 +351,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
           resolvedStyles.push(styleAsset.contentOrHref);
         } else if (!/^(https?:)?\/\//i.test(styleAsset.contentOrHref)) {
           const cssPath = path.resolve(sceneDir, styleAsset.contentOrHref);
+          trackedFiles.add(cssPath);
           resolvedStyles.push(await fs.readFile(cssPath, "utf8"));
         }
       }
@@ -341,6 +365,7 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
             scriptAsset.contentOrSrc,
             scenePath,
             moduleCache,
+            trackedFiles,
           );
           resolvedScripts.push({
             code: transformed,
@@ -348,8 +373,14 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
           });
         } else if (!/^(https?:)?\/\//i.test(scriptAsset.contentOrSrc)) {
           const jsPath = path.resolve(sceneDir, scriptAsset.contentOrSrc);
+          trackedFiles.add(jsPath);
           const rawCode = await fs.readFile(jsPath, "utf8");
-          const transformed = await inlineRelativeModuleImports(rawCode, jsPath, moduleCache);
+          const transformed = await inlineRelativeModuleImports(
+            rawCode,
+            jsPath,
+            moduleCache,
+            trackedFiles,
+          );
           resolvedScripts.push({
             code: transformed,
             sourceUrl: pathToFileURL(jsPath).href,
@@ -381,5 +412,6 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
     preflight,
     scenes,
     keybindings: manifest.keybindings,
+    watchedFiles: Array.from(trackedFiles),
   };
 }

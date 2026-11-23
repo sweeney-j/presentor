@@ -90,6 +90,12 @@ export interface LoadedSceneDefinition {
   scripts: SceneScriptDescriptor[];
 }
 
+export interface DevAuthoringError {
+  readonly message: string;
+  readonly sourcePath?: string;
+  readonly stack?: string;
+}
+
 export interface LoadedDeckBundle {
   title?: string;
   directory: string;
@@ -98,6 +104,7 @@ export interface LoadedDeckBundle {
   preflight?: PreflightDefinition;
   scenes: LoadedSceneDefinition[];
   keybindings?: RawKeybindingsConfig;
+  watchedFiles?: string[];
 }
 
 export interface StageLayoutMetrics {
