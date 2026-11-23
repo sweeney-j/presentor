@@ -18,16 +18,20 @@ export {
   type VirtualViewportFit,
 } from "./stage/session-viewport.js";
 export type {
+  BookmarkSummary,
   LoadedDeckBundle,
   LoadedSceneDefinition,
   MountedSceneSummary,
   MountedSessionSummary,
   SceneHandle,
   SceneScriptDescriptor,
+  SceneStepDefinition,
   SessionDefinition,
   SessionSlotGeometry,
   StageDimensions,
   StageLayoutMetrics,
+  StageStepSummary,
+  StepTransitionContext,
 } from "./stage/types.js";
 export {
   loadDeckFromDirectory,
