@@ -4,6 +4,8 @@ import type {
   BookmarkSummary,
   LoadedDeckBundle,
   MountedSceneSummary,
+  MountedSessionSummary,
+  SessionDefinition,
   StageDimensions,
   StageLayoutMetrics,
   StageStepSummary,
@@ -19,6 +21,7 @@ export interface DeckSummary {
   readonly directory: string;
   readonly stage: StageDimensions;
   readonly sceneCount: number;
+  readonly sessions: Readonly<Record<string, SessionDefinition>>;
 }
 
 function parseKeyChordInit(chord: string): KeyboardEventInit {
@@ -126,11 +129,20 @@ export class PresentorRuntime {
   }
 
   get deck(): DeckSummary {
+    const sessionsCopy: Record<string, SessionDefinition> = {};
+    for (const [name, def] of Object.entries(this.deckBundle.sessions)) {
+      sessionsCopy[name] = {
+        name: def.name,
+        url: def.url,
+        viewport: { ...def.viewport },
+      };
+    }
     return {
       title: this.deckBundle.title,
       directory: this.deckBundle.directory,
       stage: { ...this.deckBundle.stage },
       sceneCount: this.deckBundle.scenes.length,
+      sessions: sessionsCopy,
     };
   }
 
@@ -140,6 +152,10 @@ export class PresentorRuntime {
 
   get stageElement(): HTMLElement {
     return this.stageController.stageElement;
+  }
+
+  get sessionLayerElement(): HTMLElement {
+    return this.stageController.sessionLayerElement;
   }
 
   get activeSceneIndex(): number {
@@ -152,6 +168,14 @@ export class PresentorRuntime {
 
   get scenes(): ReadonlyArray<MountedSceneSummary> {
     return this.stageController.scenes;
+  }
+
+  get sessions(): ReadonlyArray<MountedSessionSummary> {
+    return this.stageController.sessions;
+  }
+
+  getSession(name: string): MountedSessionSummary | undefined {
+    return this.stageController.getSession(name);
   }
 
   get activeStepIndex(): number {
