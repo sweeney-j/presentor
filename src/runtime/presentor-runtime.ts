@@ -1,7 +1,22 @@
 import type { LaunchMode } from "../cli-args.js";
 import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
+import {
+  matchGlobalKeybinding,
+  parseKeyChordInit,
+  resolveKeybindings,
+  type KeybindingAction,
+  type RawKeybindingsConfig,
+  type ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
-import { mountPreflightGateView, type PreflightGateView } from "../preflight/preflight-gate-view.js";
+import {
+  mountPreflightGateView,
+  type PreflightGateView,
+} from "../preflight/preflight-gate-view.js";
 import {
   createPreflightController,
   type PreflightController,
@@ -11,10 +26,12 @@ import {
   mountStage,
   toDevAuthoringError,
   type MountedStageController,
+  type SessionHostAdapter,
 } from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
   DevAuthoringError,
+  FocusState,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
@@ -29,6 +46,8 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   container?: HTMLElement;
+  keybindingsPath?: string;
+  keybindings?: RawKeybindingsConfig;
   mode?: LaunchMode;
   skipPreflight?: boolean;
   awaitPreflight?: boolean;
@@ -45,69 +64,188 @@ export interface DeckSummary {
   readonly sceneCount: number;
   readonly sessions: Readonly<Record<string, SessionDefinition>>;
   readonly preflight?: PreflightDefinition;
+  readonly keybindings?: RawKeybindingsConfig;
 }
 
-function parseKeyChordInit(chord: string): KeyboardEventInit {
-  if (chord === " " || chord === "Space") {
-    return { key: " ", code: "Space", bubbles: true, cancelable: true };
+interface HappyDomNavigationSettings {
+  beforeContentCallback: ((targetWindow: Window & typeof globalThis) => void) | null;
+}
+
+interface HappyDomApiLike {
+  settings: {
+    navigation: HappyDomNavigationSettings;
+  };
+}
+
+function createHappyDomSessionHostAdapter(
+  hostWindow: (Window & typeof globalThis) | null,
+): SessionHostAdapter | undefined {
+  const happyDomApi = (hostWindow as unknown as { happyDOM?: HappyDomApiLike } | null)
+    ?.happyDOM;
+  if (!hostWindow || !happyDomApi?.settings?.navigation) {
+    return undefined;
   }
 
-  const tokens = chord.split("+").filter((part) => part.length > 0);
-  let shiftKey = false;
-  let ctrlKey = false;
-  let altKey = false;
-  let metaKey = false;
-  let rawKey = chord;
+  const navSettings = happyDomApi.settings.navigation;
+  const previousCallback = navSettings.beforeContentCallback;
+  const frameElementBySession = new Map<string, HTMLIFrameElement>();
+  const targetWindowBySession = new Map<string, Window & typeof globalThis>();
+  const navigationListeners = new Set<(sessionName: string, url: string) => void>();
+  const instrumentedWindows = new WeakSet<Window>();
 
-  if (tokens.length > 1) {
-    rawKey = tokens[tokens.length - 1]!;
-    for (let i = 0; i < tokens.length - 1; i++) {
-      const mod = tokens[i]!.toLowerCase();
-      if (mod === "shift") shiftKey = true;
-      else if (mod === "ctrl" || mod === "control") ctrlKey = true;
-      else if (mod === "alt" || mod === "option" || mod === "opt") altKey = true;
-      else if (mod === "cmd" || mod === "meta" || mod === "command" || mod === "super") {
-        metaKey = true;
-      }
+  function emitNavigation(sessionName: string, url: string): void {
+    for (const listener of navigationListeners) {
+      listener(sessionName, url);
     }
   }
 
-  if (rawKey === "Space" || rawKey === " ") {
-    return {
-      key: " ",
-      code: "Space",
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
-    };
+  function matchSessionForTargetWindow(
+    targetWindow: Window & typeof globalThis,
+  ): string | undefined {
+    const probeToken = {};
+    let matchedSession: string | undefined;
+    Object.defineProperty(targetWindow, "opener", {
+      value: probeToken,
+      configurable: true,
+    });
+    try {
+      for (const [sessionName, frameEl] of frameElementBySession.entries()) {
+        if (frameEl.contentWindow?.opener === probeToken) {
+          matchedSession = sessionName;
+          break;
+        }
+      }
+    } finally {
+      delete (targetWindow as { opener?: unknown }).opener;
+    }
+    if (matchedSession !== undefined) {
+      return matchedSession;
+    }
+
+    for (const [sessionName, prevWin] of targetWindowBySession.entries()) {
+      if (prevWin.closed) {
+        return sessionName;
+      }
+    }
+    return undefined;
   }
 
-  if (rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey)) {
-    const key = shiftKey ? rawKey.toUpperCase() : rawKey.toLowerCase();
-    return {
-      key,
-      code: `Key${rawKey.toUpperCase()}`,
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
+  function instrumentTargetWindowHistory(
+    sessionName: string,
+    targetWindow: Window & typeof globalThis,
+  ): void {
+    if (instrumentedWindows.has(targetWindow)) {
+      return;
+    }
+    instrumentedWindows.add(targetWindow);
+
+    const origPushState = targetWindow.history.pushState.bind(targetWindow.history);
+    targetWindow.history.pushState = (...args: Parameters<History["pushState"]>): void => {
+      origPushState(...args);
+      emitNavigation(sessionName, targetWindow.location.href);
     };
+
+    const origReplaceState = targetWindow.history.replaceState.bind(targetWindow.history);
+    targetWindow.history.replaceState = (
+      ...args: Parameters<History["replaceState"]>
+    ): void => {
+      origReplaceState(...args);
+      emitNavigation(sessionName, targetWindow.location.href);
+    };
+
+    targetWindow.addEventListener("popstate", () => {
+      emitNavigation(sessionName, targetWindow.location.href);
+    });
+    targetWindow.addEventListener("hashchange", () => {
+      emitNavigation(sessionName, targetWindow.location.href);
+    });
   }
+
+  const ourCallback = (targetWindow: Window & typeof globalThis): void => {
+    previousCallback?.(targetWindow);
+    const sessionName = matchSessionForTargetWindow(targetWindow);
+    if (!sessionName) {
+      return;
+    }
+    targetWindowBySession.set(sessionName, targetWindow);
+    instrumentTargetWindowHistory(sessionName, targetWindow);
+    emitNavigation(sessionName, targetWindow.location.href);
+  };
+
+  navSettings.beforeContentCallback = ourCallback;
 
   return {
-    key: rawKey,
-    code: rawKey,
-    shiftKey,
-    ctrlKey,
-    altKey,
-    metaKey,
-    bubbles: true,
-    cancelable: true,
+    registerFrame(sessionName: string, frameElement: HTMLIFrameElement): void {
+      frameElementBySession.set(sessionName, frameElement);
+    },
+    postBridgeMessage(
+      sessionName: string,
+      _frameElement: HTMLIFrameElement,
+      envelope,
+    ): boolean {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return false;
+      }
+      targetWin.postMessage(envelope, "*");
+      return true;
+    },
+    dispatchCustomEvent(
+      sessionName: string,
+      _frameElement: HTMLIFrameElement,
+      event: string,
+      payload: unknown,
+    ): boolean {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return false;
+      }
+      let clonedPayload = payload;
+      try {
+        clonedPayload = structuredClone(payload);
+      } catch {
+        // Keep original reference if payload is not structured-cloneable
+      }
+      const ev = new targetWin.CustomEvent("presentor:message", {
+        detail: { event, payload: clonedPayload },
+      });
+      targetWin.dispatchEvent(ev);
+      return true;
+    },
+    navigateFrame(
+      _sessionName: string,
+      frameElement: HTMLIFrameElement,
+      url: string,
+    ): boolean {
+      if (frameElement.getAttribute("src") === url) {
+        frameElement.setAttribute("src", "");
+      }
+      frameElement.setAttribute("src", url);
+      return true;
+    },
+    getFrameUrl(sessionName: string): string | null {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return null;
+      }
+      return targetWin.location.href;
+    },
+    onSessionDidNavigate(
+      listener: (sessionName: string, url: string) => void,
+    ): () => void {
+      navigationListeners.add(listener);
+      return () => {
+        navigationListeners.delete(listener);
+      };
+    },
+    dispose(): void {
+      if (navSettings.beforeContentCallback === ourCallback) {
+        navSettings.beforeContentCallback = previousCallback;
+      }
+      navigationListeners.clear();
+      frameElementBySession.clear();
+      targetWindowBySession.clear();
+    },
   };
 }
 
@@ -116,6 +254,8 @@ export class PresentorRuntime {
   private readonly hostContainer: HTMLElement;
   private readonly ownedContainer: HTMLElement | null;
   private readonly launchMode: LaunchMode;
+  private readonly userKeybindings: RawKeybindingsConfig | undefined;
+  private resolvedKeybindings: ResolvedKeybindings;
   private readonly preflightController: PreflightController;
   private readonly runtimeOptions: PresentorRuntimeOptions;
   private deckWatcher: DeckWatcher | null = null;
@@ -132,6 +272,8 @@ export class PresentorRuntime {
     ownedContainer: HTMLElement | null,
     viewport: StageDimensions,
     launchMode: LaunchMode,
+    userKeybindings: RawKeybindingsConfig | undefined,
+    resolvedKeybindings: ResolvedKeybindings,
     options: PresentorRuntimeOptions,
     skipPreflight = false,
   ) {
@@ -140,6 +282,8 @@ export class PresentorRuntime {
     this.ownedContainer = ownedContainer;
     this.currentViewport = { ...viewport };
     this.launchMode = launchMode;
+    this.userKeybindings = userKeybindings;
+    this.resolvedKeybindings = resolvedKeybindings;
     this.runtimeOptions = options;
 
     this.preflightController = createPreflightController(deckBundle, {
@@ -175,7 +319,15 @@ export class PresentorRuntime {
     deckDir: string,
     options: PresentorRuntimeOptions = {},
   ): Promise<PresentorRuntime> {
-    const deckBundle = await loadDeckFromDirectory(deckDir);
+    const [deckBundle, userKeybindings] = await Promise.all([
+      loadDeckFromDirectory(deckDir),
+      loadKeybindingsFile(options.keybindingsPath ?? resolveDefaultKeybindingsPath()),
+    ]);
+    const resolvedKeybindings = resolveKeybindings(
+      userKeybindings,
+      deckBundle.keybindings,
+      options.keybindings,
+    );
     const viewport = options.viewport ?? { ...deckBundle.stage };
     const mode: LaunchMode = options.mode ?? "present";
     const skipPreflight = options.skipPreflight ?? mode === "dev";
@@ -196,6 +348,8 @@ export class PresentorRuntime {
       ownedContainer,
       viewport,
       mode,
+      userKeybindings,
+      resolvedKeybindings,
       options,
       skipPreflight,
     );
@@ -224,9 +378,15 @@ export class PresentorRuntime {
           return;
         }
         this.deckBundle = nextBundle;
+        this.resolvedKeybindings = resolveKeybindings(
+          this.userKeybindings,
+          nextBundle.keybindings,
+          this.runtimeOptions.keybindings,
+        );
         this.preflightController.updateDeck(nextBundle);
         this.pendingDevError = null;
         if (this.stageController) {
+          this.stageController.setKeybindings(this.resolvedKeybindings);
           await this.stageController.updateDeck(nextBundle);
         }
       },
@@ -255,6 +415,11 @@ export class PresentorRuntime {
         this.gateView?.destroy();
         this.gateView = null;
         if (!this.closed) {
+          const hostWindow =
+            (this.hostContainer.ownerDocument.defaultView as
+              | (Window & typeof globalThis)
+              | null) ?? null;
+          const sessionHostAdapter = createHappyDomSessionHostAdapter(hostWindow);
           this.stageController = await mountStage(this.deckBundle, {
             hostContainer: this.hostContainer,
             viewport: this.currentViewport,
@@ -262,6 +427,8 @@ export class PresentorRuntime {
             onDevError: (err) => {
               this.runtimeOptions.onDevError?.(err);
             },
+            keybindings: this.resolvedKeybindings,
+            sessionHostAdapter,
           });
           if (this.pendingDevError) {
             this.stageController.setDevError(this.pendingDevError);
@@ -363,6 +530,7 @@ export class PresentorRuntime {
       sceneCount: this.deckBundle.scenes.length,
       sessions: sessionsCopy,
       preflight: this.deckBundle.preflight,
+      keybindings: this.deckBundle.keybindings,
     };
   }
 
@@ -390,6 +558,28 @@ export class PresentorRuntime {
     return this.stageController.sessionLayerElement;
   }
 
+  get focus(): FocusState {
+    return this.stageController
+      ? this.stageController.focus
+      : { owner: "stage", sessionName: null };
+  }
+
+  get keybindings(): ResolvedKeybindings {
+    return this.stageController ? this.stageController.keybindings : this.resolvedKeybindings;
+  }
+
+  get paletteOpen(): boolean {
+    return this.stageController ? this.stageController.paletteOpen : false;
+  }
+
+  engageSession(sessionName: string): boolean {
+    return this.stageController ? this.stageController.engageSession(sessionName) : false;
+  }
+
+  disengageSession(): boolean {
+    return this.stageController ? this.stageController.disengageSession() : false;
+  }
+
   get activeSceneIndex(): number {
     if (!this.stageController) {
       throw new Error("Stage is locked until Preflight succeeds.");
@@ -414,6 +604,13 @@ export class PresentorRuntime {
 
   getSession(name: string): MountedSessionSummary | undefined {
     return this.stageController?.getSession(name);
+  }
+
+  resetSession(name: string): void {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
+    this.stageController.resetSession(name);
   }
 
   get activeStepIndex(): number {
@@ -474,6 +671,30 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.stepBack() : false;
   }
 
+  forceStepForward(): boolean {
+    return this.stageController ? this.stageController.forceStepForward() : false;
+  }
+
+  forceStepBack(): boolean {
+    return this.stageController ? this.stageController.forceStepBack() : false;
+  }
+
+  openPalette(): void {
+    this.stageController?.openPalette();
+  }
+
+  closePalette(): void {
+    this.stageController?.closePalette();
+  }
+
+  togglePalette(): boolean {
+    return this.stageController ? this.stageController.togglePalette() : false;
+  }
+
+  executeKeyAction(action: KeybindingAction): boolean {
+    return this.stageController ? this.stageController.executeKeyAction(action) : false;
+  }
+
   nextBookmark(): boolean {
     return this.stageController ? this.stageController.nextBookmark() : false;
   }
@@ -494,17 +715,64 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.undo() : false;
   }
 
-  pressKey(keyOrInit: string | KeyboardEventInit): void {
+  pressKey(keyOrInit: string | KeyboardEventInit): boolean {
     if (!this.stageController) {
-      return;
+      return false;
     }
+
     const win = this.viewportElement.ownerDocument.defaultView ?? window;
     const init: KeyboardEventInit =
       typeof keyOrInit === "string"
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
 
-    win.dispatchEvent(new win.KeyboardEvent("keydown", init));
+    // 1. Global-tier presenter chords are intercepted at window level regardless of focus owner
+    const globalMatch = matchGlobalKeybinding(
+      {
+        key: init.key ?? "",
+        code: init.code,
+        metaKey: init.metaKey,
+        ctrlKey: init.ctrlKey,
+        altKey: init.altKey,
+        shiftKey: init.shiftKey,
+      },
+      this.keybindings,
+    );
+    if (globalMatch) {
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    // 2. When a Session holds focus, all non-global keys route strictly to the Target App
+    const currentFocus = this.focus;
+    if (currentFocus.owner === "session") {
+      const focusedSession = this.getSession(currentFocus.sessionName);
+      if (focusedSession) {
+        try {
+          const innerDoc = focusedSession.frameElement.contentDocument;
+          const innerWin = focusedSession.frameElement.contentWindow;
+          if (innerDoc && innerWin && "KeyboardEvent" in innerWin) {
+            const innerTarget = innerDoc.activeElement ?? innerDoc.body ?? innerDoc;
+            const InnerKeyboardEvent = (
+              innerWin as Window & { KeyboardEvent: typeof KeyboardEvent }
+            ).KeyboardEvent;
+            innerTarget.dispatchEvent(new InnerKeyboardEvent("keydown", init));
+            return false;
+          }
+        } catch {
+          // Cross-origin frame
+        }
+      }
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return false;
+    }
+
+    // 3. Stage Focus: dispatch to Stage window
+    const event = new win.KeyboardEvent("keydown", init);
+    win.dispatchEvent(event);
+    return event.defaultPrevented;
   }
 
   async close(): Promise<void> {

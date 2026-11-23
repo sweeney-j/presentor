@@ -1,8 +1,17 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from "electron";
 import { parseCliArgs, type LaunchMode } from "../cli-args.js";
 import { createDeckWatcher, type DeckWatcher } from "../dev/deck-watcher.js";
+import {
+  matchGlobalKeybinding,
+  resolveKeybindings,
+  type ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import { createPreflightController } from "../preflight/preflight-runner.js";
 import { toDevAuthoringError } from "../stage/mount-stage.js";
@@ -11,18 +20,43 @@ import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveTargetLaunch(): { mode: LaunchMode; deckDir: string } {
+function resolveTargetLaunch(): {
+  mode: LaunchMode;
+  deckDir: string;
+  keybindingsPath: string;
+} {
   if (process.env.PRESENTOR_DECK_DIR) {
     const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
     return {
       mode: envMode,
       deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
+      keybindingsPath: resolveDefaultKeybindingsPath(),
     };
   }
-  return parseCliArgs(process.argv.slice(1), process.cwd());
+  const parsed = parseCliArgs(process.argv.slice(1), process.cwd());
+  return {
+    mode: parsed.mode,
+    deckDir: parsed.deckDir,
+    keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
+  };
 }
 
-async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<BrowserWindow> {
+function findChildFrameByName(
+  sender: WebContents,
+  sessionName: string,
+): WebFrameMain | undefined {
+  if (sender.isDestroyed()) {
+    return undefined;
+  }
+  return sender.mainFrame.framesInSubtree.find(
+    (frame) => frame !== sender.mainFrame && frame.name === sessionName,
+  );
+}
+
+async function createStageWindow(
+  _deckBundle: LoadedDeckBundle,
+  getResolvedKeybindings: () => ResolvedKeybindings,
+): Promise<BrowserWindow> {
   const stageSession = createEphemeralStageSession();
 
   const win = new BrowserWindow({
@@ -43,6 +77,74 @@ async function createStageWindow(_deckBundle: LoadedDeckBundle): Promise<Browser
 
   win.setMenuBarVisibility(false);
 
+  // Intercept global-tier presenter shortcuts before focused cross-origin Sessions can swallow them
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.isComposing) {
+      return;
+    }
+    const matched = matchGlobalKeybinding(
+      {
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        altKey: input.alt,
+        shiftKey: input.shift,
+      },
+      getResolvedKeybindings(),
+    );
+    if (!matched) {
+      return;
+    }
+
+    event.preventDefault();
+    if (input.type === "keyDown") {
+      win.webContents.send("presentor:global-action", matched.action);
+    }
+  });
+
+  const emitSubframeNavigation = (
+    url: string,
+    isMainFrame: boolean,
+    frameProcessId: number,
+    frameRoutingId: number,
+  ): void => {
+    if (isMainFrame || win.isDestroyed() || win.webContents.isDestroyed()) {
+      return;
+    }
+    const childFrame = win.webContents.mainFrame.framesInSubtree.find(
+      (f) => f.processId === frameProcessId && f.routingId === frameRoutingId,
+    );
+    if (childFrame?.name) {
+      win.webContents.send("presentor:session-did-navigate", {
+        sessionName: childFrame.name,
+        url,
+      });
+    }
+  };
+
+  win.webContents.on(
+    "did-frame-navigate",
+    (
+      _event,
+      url,
+      _httpResponseCode,
+      _httpStatusText,
+      isMainFrame,
+      frameProcessId,
+      frameRoutingId,
+    ) => {
+      emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
+    },
+  );
+
+  win.webContents.on(
+    "did-navigate-in-page",
+    (_event, url, isMainFrame, frameProcessId, frameRoutingId) => {
+      emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
+    },
+  );
+
   const rendererHtmlPath = path.join(currentDir, "..", "renderer", "index.html");
   await win.loadFile(rendererHtmlPath);
   return win;
@@ -57,8 +159,13 @@ function broadcastToStageWindows(channel: string, payload: unknown): void {
 }
 
 async function bootstrap(): Promise<void> {
-  const { mode, deckDir } = resolveTargetLaunch();
-  let deckBundle = await loadDeckFromDirectory(deckDir);
+  const { mode, deckDir, keybindingsPath } = resolveTargetLaunch();
+  const [loadedDeck, userKeybindings] = await Promise.all([
+    loadDeckFromDirectory(deckDir),
+    loadKeybindingsFile(keybindingsPath),
+  ]);
+  let deckBundle = loadedDeck;
+  let resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
 
   const preflightController = createPreflightController(deckBundle, {
     skip: mode === "dev",
@@ -74,6 +181,7 @@ async function bootstrap(): Promise<void> {
       initialWatchedFiles: deckBundle.watchedFiles,
       onReload: (nextBundle) => {
         deckBundle = nextBundle;
+        resolvedKeybindings = resolveKeybindings(userKeybindings, nextBundle.keybindings);
         preflightController.updateDeck(nextBundle);
         broadcastToStageWindows("presentor:dev-deck-update", nextBundle);
       },
@@ -89,6 +197,10 @@ async function bootstrap(): Promise<void> {
 
   ipcMain.handle("presentor:get-launch-mode", () => mode);
   ipcMain.handle("presentor:get-deck", () => deckBundle);
+  ipcMain.handle("presentor:get-keybindings", () => resolvedKeybindings);
+  ipcMain.on("presentor:disengage-session", (event) => {
+    event.sender.focus();
+  });
   ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
   ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
   ipcMain.handle("presentor:skip-preflight", () => {
@@ -97,6 +209,38 @@ async function bootstrap(): Promise<void> {
     }
     return preflightController.skip();
   });
+
+  ipcMain.handle(
+    "presentor:bridge-custom-event",
+    async (
+      ipcEvent,
+      req: { sessionName: string; event: string; payload: unknown },
+    ): Promise<boolean> => {
+      const targetFrame = findChildFrameByName(ipcEvent.sender, req.sessionName);
+      if (!targetFrame || targetFrame.isDestroyed()) {
+        return false;
+      }
+      const detailJson = JSON.stringify({ event: req.event, payload: req.payload });
+      await targetFrame.executeJavaScript(
+        `window.dispatchEvent(new CustomEvent("presentor:message", { detail: ${detailJson} }));`,
+      );
+      return true;
+    },
+  );
+
+  ipcMain.handle(
+    "presentor:navigate-session",
+    async (ipcEvent, req: { sessionName: string; url: string }): Promise<boolean> => {
+      const targetFrame = findChildFrameByName(ipcEvent.sender, req.sessionName);
+      if (!targetFrame || targetFrame.isDestroyed()) {
+        return false;
+      }
+      await targetFrame.executeJavaScript(
+        `window.location.assign(${JSON.stringify(req.url)});`,
+      );
+      return true;
+    },
+  );
 
   let cleanupStarted = false;
   let cleanupFinished = false;
@@ -123,7 +267,7 @@ async function bootstrap(): Promise<void> {
   void preflightController.start();
 
   await app.whenReady();
-  await createStageWindow(deckBundle);
+  await createStageWindow(deckBundle, () => resolvedKeybindings);
 }
 
 bootstrap().catch((err) => {

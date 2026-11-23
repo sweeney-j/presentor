@@ -1,9 +1,14 @@
 import type { LaunchMode } from "../../cli-args.js";
+import type { GlobalKeyAction, ResolvedKeybindings } from "../../keybindings/keybindings.js";
 import {
   mountPreflightGateView,
   type PreflightGateView,
 } from "../../preflight/preflight-gate-view.js";
-import { mountStage, type MountedStageController } from "../../stage/mount-stage.js";
+import {
+  mountStage,
+  type MountedStageController,
+  type SessionHostAdapter,
+} from "../../stage/mount-stage.js";
 import type {
   DevAuthoringError,
   LoadedDeckBundle,
@@ -11,14 +16,26 @@ import type {
 } from "../../stage/types.js";
 
 interface PresentorHostBridge {
-  getMode(): Promise<LaunchMode>;
+  getMode?(): Promise<LaunchMode>;
   getDeck(): Promise<LoadedDeckBundle>;
+  getKeybindings?(): Promise<ResolvedKeybindings>;
+  notifyDisengageSession?(): void;
+  onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
   getPreflightState(): Promise<PreflightStateSnapshot>;
   retryPreflight(): Promise<PreflightStateSnapshot>;
-  skipPreflight(): Promise<PreflightStateSnapshot>;
+  skipPreflight?(): Promise<PreflightStateSnapshot>;
   onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
-  onDevDeckUpdate(listener: (deck: LoadedDeckBundle) => void): () => void;
-  onDevDeckError(listener: (error: DevAuthoringError) => void): () => void;
+  onDevDeckUpdate?(listener: (deck: LoadedDeckBundle) => void): () => void;
+  onDevDeckError?(listener: (error: DevAuthoringError) => void): () => void;
+  dispatchSessionCustomEvent?(
+    sessionName: string,
+    event: string,
+    payload: unknown,
+  ): Promise<boolean>;
+  navigateSessionFrame?(sessionName: string, url: string): Promise<boolean>;
+  onSessionDidNavigate?(
+    listener: (data: { sessionName: string; url: string }) => void,
+  ): () => void;
 }
 
 declare global {
@@ -29,14 +46,45 @@ declare global {
 
 async function bootStageRenderer(): Promise<void> {
   const rootEl = document.getElementById("stage-root");
-  if (!rootEl || !window.presentorHost) {
+  const maybeHost = window.presentorHost;
+  if (!rootEl || !maybeHost) {
     throw new Error("Presentor Stage host bridge is unavailable.");
   }
+  const host: PresentorHostBridge = maybeHost;
 
-  const host = window.presentorHost;
-  const [mode, initialDeck] = await Promise.all([host.getMode(), host.getDeck()]);
+  const [mode, initialDeck, keybindings] = await Promise.all([
+    host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
+    host.getDeck(),
+    host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
+  ]);
   let currentDeck = initialDeck;
   document.title = currentDeck.title ? `${currentDeck.title} — Presentor` : "Presentor";
+
+  const sessionHostAdapter: SessionHostAdapter = {
+    dispatchCustomEvent(sessionName, _frameElement, event, payload): boolean {
+      if (!host.dispatchSessionCustomEvent) {
+        return false;
+      }
+      void host.dispatchSessionCustomEvent(sessionName, event, payload);
+      return true;
+    },
+    navigateFrame(sessionName, frameElement, url): boolean {
+      if (frameElement.getAttribute("src") === url && host.navigateSessionFrame) {
+        void host.navigateSessionFrame(sessionName, url);
+        return true;
+      }
+      frameElement.src = url;
+      return true;
+    },
+    onSessionDidNavigate(listener): () => void {
+      if (!host.onSessionDidNavigate) {
+        return () => {};
+      }
+      return host.onSessionDidNavigate(({ sessionName, url }) => {
+        listener(sessionName, url);
+      });
+    },
+  };
 
   let stageController: MountedStageController | null = null;
   let gateView: PreflightGateView | null = null;
@@ -59,6 +107,11 @@ async function bootStageRenderer(): Promise<void> {
             height: window.innerHeight,
           },
           devMode: mode === "dev",
+          keybindings,
+          sessionHostAdapter,
+          onDisengageSession: () => {
+            host.notifyDisengageSession?.();
+          },
         });
         if (pendingDevError) {
           stageController.setDevError(pendingDevError);
@@ -92,9 +145,9 @@ async function bootStageRenderer(): Promise<void> {
           void host.retryPreflight();
         },
         onSkip:
-          mode === "dev"
+          mode === "dev" && host.skipPreflight
             ? () => {
-                void host.skipPreflight();
+                void host.skipPreflight?.();
               }
             : undefined,
       });
@@ -103,23 +156,31 @@ async function bootStageRenderer(): Promise<void> {
     }
   }
 
+  host.onGlobalAction?.((action) => {
+    stageController?.executeKeyAction(action);
+  });
+
   host.onPreflightUpdate((snapshot) => {
     handlePreflightSnapshot(snapshot);
   });
 
   if (mode === "dev") {
-    host.onDevDeckUpdate((nextDeck) => {
+    host.onDevDeckUpdate?.((nextDeck) => {
       currentDeck = nextDeck;
       document.title = nextDeck.title ? `${nextDeck.title} — Presentor` : "Presentor";
       pendingDevError = null;
       updateQueue = updateQueue.then(async () => {
         if (stageController) {
+          if (host.getKeybindings) {
+            const nextKb = await host.getKeybindings();
+            stageController.setKeybindings(nextKb);
+          }
           await stageController.updateDeck(nextDeck);
         }
       });
     });
 
-    host.onDevDeckError((devErr) => {
+    host.onDevDeckError?.((devErr) => {
       if (stageController) {
         stageController.setDevError(devErr);
       } else {

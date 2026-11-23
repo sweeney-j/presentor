@@ -4,11 +4,36 @@ export {
   type PresentorRuntimeOptions,
 } from "./runtime/presentor-runtime.js";
 export {
+  DEFAULT_KEYBINDINGS,
+  GLOBAL_KEY_ACTIONS,
+  STAGE_KEY_ACTIONS,
+  matchGlobalKeybinding,
+  matchKeybinding,
+  normalizeKeyChord,
+  normalizeKeyToken,
+  normalizeKeyboardEventChord,
+  parseKeyChordInit,
+  resolveKeybindings,
+  type GlobalKeyAction,
+  type KeyEventLike,
+  type KeybindingAction,
+  type MatchedKeybinding,
+  type RawKeyChordSpec,
+  type RawKeybindingsConfig,
+  type ResolvedKeybindings,
+  type StageKeyAction,
+} from "./keybindings/keybindings.js";
+export {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "./keybindings/load-keybindings-file.js";
+export {
   computeStageLayout,
   mountStage,
   toDevAuthoringError,
   type MountStageOptions,
   type MountedStageController,
+  type SessionHostAdapter,
 } from "./stage/mount-stage.js";
 export {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
@@ -21,6 +46,7 @@ export {
 export type {
   BookmarkSummary,
   DevAuthoringError,
+  FocusState,
   LoadedDeckBundle,
   LoadedSceneDefinition,
   MountedSceneSummary,
@@ -33,9 +59,12 @@ export type {
   PreflightServiceStatus,
   PreflightStateSnapshot,
   PreflightStatus,
+  PresentorBridgeEnvelope,
   SceneHandle,
   SceneScriptDescriptor,
+  SceneSessionHandle,
   SceneStepDefinition,
+  SessionBridgeMessage,
   SessionDefinition,
   SessionReadinessStatus,
   SessionSlotGeometry,
