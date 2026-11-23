@@ -1,8 +1,18 @@
-import type { GlobalKeyAction, ResolvedKeybindings } from "../../keybindings/keybindings.js";
+import type {
+  GlobalKeyAction,
+  KeybindingAction,
+  ResolvedKeybindings,
+} from "../../keybindings/keybindings.js";
 import {
   mountPreflightGateView,
   type PreflightGateView,
 } from "../../preflight/preflight-gate-view.js";
+import {
+  buildPresenterStateSnapshot,
+  executePresenterActionOnStage,
+  type PresenterAction,
+  type PresenterStateSnapshot,
+} from "../../presenter/presenter-view.js";
 import {
   mountStage,
   type MountedStageController,
@@ -13,6 +23,13 @@ import type { LoadedDeckBundle, PreflightStateSnapshot } from "../../stage/types
 interface PresentorHostBridge {
   getDeck(): Promise<LoadedDeckBundle>;
   getKeybindings?(): Promise<ResolvedKeybindings>;
+  updateKeybinding?(
+    tier: "global" | "stage",
+    action: KeybindingAction,
+    chords: readonly string[],
+  ): Promise<ResolvedKeybindings>;
+  resetKeybindings?(): Promise<ResolvedKeybindings>;
+  onKeybindingsUpdated?(listener: (bindings: ResolvedKeybindings) => void): () => void;
   notifyDisengageSession?(): void;
   onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
   getPreflightState(): Promise<PreflightStateSnapshot>;
@@ -27,6 +44,11 @@ interface PresentorHostBridge {
   onSessionDidNavigate?(
     listener: (data: { sessionName: string; url: string }) => void,
   ): () => void;
+  togglePresenterView?(): Promise<boolean>;
+  setPresenterViewOpen?(open: boolean): Promise<boolean>;
+  onPresenterViewVisibility?(listener: (open: boolean) => void): () => void;
+  publishStageState?(state: PresenterStateSnapshot): void;
+  onPresenterAction?(listener: (action: PresenterAction) => void): () => void;
 }
 
 declare global {
@@ -79,6 +101,13 @@ async function bootStageRenderer(): Promise<void> {
   let gateView: PreflightGateView | null = null;
   let mountingStagePromise: Promise<void> | null = null;
 
+  function publishPresenterSnapshot(): void {
+    if (!stageController || !host.publishStageState) {
+      return;
+    }
+    host.publishStageState(buildPresenterStateSnapshot(deck.title, stageController));
+  }
+
   async function unlockAndMountStage(): Promise<void> {
     if (stageController) {
       return;
@@ -98,7 +127,29 @@ async function bootStageRenderer(): Promise<void> {
           onDisengageSession: () => {
             host.notifyDisengageSession?.();
           },
+          onFocusHostSurface: () => {
+            host.notifyDisengageSession?.();
+          },
+          onTogglePresenterView: () => {
+            void host.togglePresenterView?.();
+          },
+          onUpdateKeybinding: async (tier, action, chords) => {
+            if (host.updateKeybinding) {
+              const updated = await host.updateKeybinding(tier, action, chords);
+              stageController?.setKeybindings(updated);
+            }
+          },
+          onResetKeybindings: async () => {
+            if (host.resetKeybindings) {
+              const updated = await host.resetKeybindings();
+              stageController?.setKeybindings(updated);
+            }
+          },
+          onStateChange: () => {
+            publishPresenterSnapshot();
+          },
         });
+        publishPresenterSnapshot();
       })().finally(() => {
         mountingStagePromise = null;
       });
@@ -133,7 +184,27 @@ async function bootStageRenderer(): Promise<void> {
   }
 
   host.onGlobalAction?.((action) => {
-    stageController?.executeKeyAction(action);
+    if (!stageController) {
+      return;
+    }
+    if (stageController.paletteOpen && action !== "openPalette") {
+      stageController.closePalette();
+    }
+    stageController.executeKeyAction(action);
+  });
+
+  host.onKeybindingsUpdated?.((nextBindings) => {
+    stageController?.setKeybindings(nextBindings);
+  });
+
+  host.onPresenterViewVisibility?.((open) => {
+    stageController?.setPresenterViewOpen(open);
+  });
+
+  host.onPresenterAction?.((action) => {
+    if (stageController) {
+      executePresenterActionOnStage(stageController, action);
+    }
   });
 
   host.onPreflightUpdate((snapshot) => {

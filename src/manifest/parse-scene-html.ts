@@ -243,13 +243,97 @@ export interface ExtractedSceneMarkup {
   cleanHtml: string;
   styles: ExtractedInlineStyleOrLink[];
   scripts: ExtractedSceneScript[];
+  notes?: string;
+}
+
+function decodeBasicHtmlEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
+function htmlNotesToPlainText(html: string): string {
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
+  const withBreaks = withoutComments
+    .replace(/<br\s*\/?>\s*\r?\n?/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote|section|article)\s*>\s*\r?\n?/gi, "\n");
+  const stripped = withBreaks.replace(/<[^>]+>/g, "");
+  const decoded = decodeBasicHtmlEntities(stripped);
+  const lines = decoded
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && arr[idx - 1] !== ""));
+  return lines.join("\n").trim();
+}
+
+function findMatchingElementClose(
+  source: string,
+  tagName: string,
+  afterOpenIndex: number,
+): { innerEnd: number; outerEnd: number } {
+  const len = source.length;
+  let depth = 1;
+  let cursor = afterOpenIndex;
+  let innerEnd = len;
+  let outerEnd = len;
+
+  while (cursor < len && depth > 0) {
+    const nextLt = source.indexOf("<", cursor);
+    if (nextLt === -1) {
+      break;
+    }
+    if (source.startsWith("<!--", nextLt)) {
+      const cEnd = source.indexOf("-->", nextLt + 4);
+      cursor = cEnd === -1 ? len : cEnd + 3;
+      continue;
+    }
+    const nextGt = findTagEnd(source, nextLt);
+    const tagStr = source.slice(nextLt, nextGt + 1);
+
+    const closeTagMatch = /^<\/([a-zA-Z0-9:-]+)\s*>$/.exec(tagStr);
+    if (closeTagMatch) {
+      if (closeTagMatch[1]!.toLowerCase() === tagName) {
+        depth--;
+        if (depth === 0) {
+          innerEnd = nextLt;
+          outerEnd = nextGt + 1;
+          break;
+        }
+      }
+      cursor = nextGt + 1;
+      continue;
+    }
+
+    const nestedOpenMatch = /^<([a-zA-Z0-9:-]+)/.exec(tagStr);
+    if (nestedOpenMatch) {
+      const nestedTag = nestedOpenMatch[1]!.toLowerCase();
+      if (nestedTag === "script" || nestedTag === "style") {
+        const rawCloseRe = new RegExp(`</${nestedTag}\\s*>`, "i");
+        const rawMatch = rawCloseRe.exec(source.slice(nextGt + 1));
+        cursor = rawMatch ? nextGt + 1 + rawMatch.index + rawMatch[0].length : len;
+        continue;
+      }
+      if (nestedTag === tagName && !tagStr.endsWith("/>") && !VOID_ELEMENTS.has(nestedTag)) {
+        depth++;
+      }
+    }
+    cursor = nextGt + 1;
+  }
+
+  return { innerEnd, outerEnd };
 }
 
 export function extractSceneAssetsFromHtml(sceneHtml: string): ExtractedSceneMarkup {
   const styles: ExtractedInlineStyleOrLink[] = [];
   const scripts: ExtractedSceneScript[] = [];
+  const extractedNotes: string[] = [];
 
-  // Strip and collect <style>...</style>, <link rel="stylesheet" ...>, and <script ...>...</script>
+  // Strip and collect <style>...</style>, <link rel="stylesheet" ...>, <script ...>...</script>,
+  // and speaker notes (<aside data-notes>...</aside>, <template data-notes>...</template>)
   // while ignoring HTML comments
   let result = "";
   let i = 0;
@@ -284,6 +368,31 @@ export function extractSceneAssetsFromHtml(sceneHtml: string): ExtractedSceneMar
     }
 
     const tagName = tagMatch[1]!.toLowerCase();
+    if (tagName === "aside" || tagName === "template") {
+      const attrs = parseAttributes(openTag);
+      if ("data-notes" in attrs) {
+        const selfClosing = openTag.endsWith("/>");
+        let inner = "";
+        let nextIdx = openEnd + 1;
+        if (!selfClosing) {
+          const { innerEnd, outerEnd } = findMatchingElementClose(
+            sceneHtml,
+            tagName,
+            openEnd + 1,
+          );
+          inner = sceneHtml.slice(openEnd + 1, innerEnd);
+          nextIdx = outerEnd;
+        }
+        const attrNote = (attrs["data-notes"] ?? "").trim();
+        const resolvedNote = attrNote.length > 0 ? attrNote : htmlNotesToPlainText(inner);
+        if (resolvedNote.length > 0) {
+          extractedNotes.push(resolvedNote);
+        }
+        i = nextIdx;
+        continue;
+      }
+    }
+
     if (tagName === "style") {
       const attrs = parseAttributes(openTag);
       const closeMatch = /<\/style\s*>/i.exec(sceneHtml.slice(openEnd + 1));
@@ -338,6 +447,7 @@ export function extractSceneAssetsFromHtml(sceneHtml: string): ExtractedSceneMar
     cleanHtml: result,
     styles,
     scripts,
+    notes: extractedNotes.length > 0 ? extractedNotes.join("\n\n") : undefined,
   };
 }
 
@@ -367,8 +477,15 @@ export function splitHtmlIntoSceneBlocks(rawHtml: string): ParsedRawSceneBlock[]
       contentElements.some((el) => el.attrs && "data-scene" in el.attrs));
 
   if (!shouldSplitSections) {
+    const singleSectionAttrs =
+      allContentAreSections && contentElements.length === 1
+        ? contentElements[0]!.attrs ?? {}
+        : undefined;
     return [
       {
+        title: singleSectionAttrs?.["data-title"] || singleSectionAttrs?.["title"] || undefined,
+        notes: singleSectionAttrs?.["data-notes"] || undefined,
+        bookmark: singleSectionAttrs?.["data-bookmark"] || undefined,
         html: headExtras ? `${headExtras}\n${bodyHtml}` : bodyHtml,
       },
     ];

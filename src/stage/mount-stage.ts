@@ -4,6 +4,11 @@ import {
   type KeybindingAction,
   type ResolvedKeybindings,
 } from "../keybindings/keybindings.js";
+import {
+  mountCommandPalette,
+  type MountedCommandPalette,
+  type PaletteViewMode,
+} from "../palette/command-palette.js";
 import { createSceneHandle, executeSceneScript } from "./run-scene-module.js";
 import { scopeSceneCss } from "./scope-css.js";
 import { measureSessionSlot } from "./session-geometry.js";
@@ -216,16 +221,30 @@ export interface MountStageOptions {
   viewport: StageDimensions;
   keybindings?: ResolvedKeybindings;
   sessionHostAdapter?: SessionHostAdapter;
+  presenterViewOpen?: boolean;
   onDisengageSession?: () => void;
+  onFocusHostSurface?: () => void;
+  onTogglePresenterView?: () => void;
+  onUpdateKeybinding?: (
+    tier: "global" | "stage",
+    action: KeybindingAction,
+    chords: readonly string[],
+  ) => void | Promise<void>;
+  onResetKeybindings?: () => void | Promise<void>;
+  onStateChange?: () => void;
 }
 
 export interface MountedStageController {
   readonly viewportElement: HTMLElement;
   readonly stageElement: HTMLElement;
   readonly sessionLayerElement: HTMLElement;
+  readonly paletteElement: HTMLElement | null;
   readonly focus: FocusState;
   readonly keybindings: ResolvedKeybindings;
   readonly paletteOpen: boolean;
+  readonly presenterViewOpen: boolean;
+  setKeybindings(next: ResolvedKeybindings): void;
+  setPresenterViewOpen(open: boolean): void;
   readonly activeSceneIndex: number;
   readonly activeScene: MountedSceneSummary;
   readonly scenes: ReadonlyArray<MountedSceneSummary>;
@@ -247,7 +266,7 @@ export interface MountedStageController {
   stepBack(): boolean;
   forceStepForward(): boolean;
   forceStepBack(): boolean;
-  openPalette(): void;
+  openPalette(initialMode?: PaletteViewMode): void;
   closePalette(): void;
   togglePalette(): boolean;
   executeKeyAction(action: KeybindingAction): boolean;
@@ -396,7 +415,7 @@ export async function mountStage(
     }
   }
 
-  const resolvedKeybindings: ResolvedKeybindings =
+  let resolvedKeybindings: ResolvedKeybindings =
     options.keybindings ?? resolveKeybindings(deck.keybindings);
   let currentLayout = computeStageLayout(deck.stage, currentViewport);
   const sessionRecords = new Map<string, SessionRecord>();
@@ -405,6 +424,16 @@ export async function mountStage(
   let isDisengaging = false;
   let focusState: FocusState = { owner: "stage", sessionName: null };
   let paletteOpen = false;
+  let presenterViewOpen = Boolean(options.presenterViewOpen);
+  let mountedPalette: MountedCommandPalette | null = null;
+  let mountPaletteImpl: ((initialMode?: PaletteViewMode) => void) | null = null;
+
+  function notifyStateChanged(): void {
+    if (!isBooting) {
+      mountedPalette?.refresh();
+      options.onStateChange?.();
+    }
+  }
 
   function syncPaletteAttributes(): void {
     const val = paletteOpen ? "true" : "false";
@@ -412,20 +441,62 @@ export async function mountStage(
     viewportEl.setAttribute("data-palette-open", val);
   }
 
-  function openPalette(): void {
+  function openPalette(initialMode: PaletteViewMode = "commands"): void {
+    if (paletteOpen && mountedPalette) {
+      if (initialMode === "settings") {
+        mountedPalette.openSettingsView();
+      } else {
+        mountedPalette.openCommandsView();
+      }
+      return;
+    }
     paletteOpen = true;
     syncPaletteAttributes();
+    options.onFocusHostSurface?.();
+    mountPaletteImpl?.(initialMode);
+    options.onStateChange?.();
   }
 
   function closePalette(): void {
+    if (!paletteOpen && !mountedPalette) {
+      return;
+    }
     paletteOpen = false;
     syncPaletteAttributes();
+    mountedPalette?.destroy();
+    mountedPalette = null;
+
+    if (focusState.owner === "session") {
+      const focusedRecord = sessionRecords.get(focusState.sessionName);
+      if (focusedRecord && focusedRecord.visible) {
+        focusedRecord.frameElement.focus({ preventScroll: true });
+      }
+    } else {
+      stageEl.focus({ preventScroll: true });
+    }
+    options.onStateChange?.();
   }
 
   function togglePalette(): boolean {
-    paletteOpen = !paletteOpen;
-    syncPaletteAttributes();
+    if (paletteOpen) {
+      closePalette();
+    } else {
+      openPalette();
+    }
     return paletteOpen;
+  }
+
+  function setKeybindings(next: ResolvedKeybindings): void {
+    resolvedKeybindings = next;
+    notifyStateChanged();
+  }
+
+  function setPresenterViewOpen(open: boolean): void {
+    if (presenterViewOpen === open) {
+      return;
+    }
+    presenterViewOpen = open;
+    notifyStateChanged();
   }
 
   function syncFocusAttributes(): void {
@@ -483,6 +554,7 @@ export async function mountStage(
     } finally {
       isDisengaging = false;
     }
+    notifyStateChanged();
     return true;
   }
 
@@ -528,6 +600,8 @@ export async function mountStage(
       return false;
     }
 
+    const focusChanged =
+      focusState.owner !== "session" || focusState.sessionName !== sessionName;
     focusState = { owner: "session", sessionName };
     syncFocusAttributes();
 
@@ -550,6 +624,9 @@ export async function mountStage(
       record.frameElement.focus({ preventScroll: true });
     }
 
+    if (focusChanged) {
+      notifyStateChanged();
+    }
     return true;
   }
 
@@ -714,6 +791,9 @@ export async function mountStage(
     const normObserved = normalizeSessionUrl(trimmed);
     const normScripted = normalizeSessionUrl(record.scriptedUrl);
 
+    const prevUrl = record.url;
+    const prevDrifted = record.drifted;
+
     if (record.pendingNavigationUrl !== null) {
       if (normObserved === record.pendingNavigationUrl) {
         record.pendingNavigationUrl = null;
@@ -722,6 +802,9 @@ export async function mountStage(
             ? record.scriptedUrl
             : trimmed;
         record.drifted = false;
+        if (record.url !== prevUrl || record.drifted !== prevDrifted) {
+          notifyStateChanged();
+        }
         return;
       }
     }
@@ -732,6 +815,10 @@ export async function mountStage(
     } else {
       record.url = trimmed;
       record.drifted = true;
+    }
+
+    if (record.url !== prevUrl || record.drifted !== prevDrifted) {
+      notifyStateChanged();
     }
   }
 
@@ -1414,6 +1501,7 @@ export async function mountStage(
     }
 
     syncSessions();
+    notifyStateChanged();
   }
 
   function stepForward(): boolean {
@@ -1424,6 +1512,7 @@ export async function mountStage(
     const moved = moveTimeline(prevStep + 1, { forceInstant: false });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: false });
+      notifyStateChanged();
     }
     return moved;
   }
@@ -1436,6 +1525,7 @@ export async function mountStage(
     const moved = moveTimeline(prevStep - 1, { forceInstant: false });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: false });
+      notifyStateChanged();
     }
     return moved;
   }
@@ -1465,6 +1555,7 @@ export async function mountStage(
     const moved = moveTimeline(next.index, { forceInstant: true });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: true });
+      notifyStateChanged();
     }
     return moved;
   }
@@ -1477,6 +1568,7 @@ export async function mountStage(
         const moved = moveTimeline(beat.index, { forceInstant: true });
         if (moved) {
           undoStack.push({ stepIndex: prevStep, viaJump: true });
+          notifyStateChanged();
         }
         return moved;
       }
@@ -1496,6 +1588,7 @@ export async function mountStage(
     const moved = moveTimeline(target.index, { forceInstant: true });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: true });
+      notifyStateChanged();
     }
     return moved;
   }
@@ -1519,6 +1612,7 @@ export async function mountStage(
     const moved = moveTimeline(targetBeat.index, { forceInstant: true });
     if (moved) {
       undoStack.push({ stepIndex: prevStep, viaJump: true });
+      notifyStateChanged();
     }
     return moved;
   }
@@ -1530,7 +1624,11 @@ export async function mountStage(
     const entry = undoStack.pop()!;
     const forceInstant =
       entry.viaJump || Math.abs(entry.stepIndex - currentStepIndex) > 1;
-    return moveTimeline(entry.stepIndex, { forceInstant });
+    const moved = moveTimeline(entry.stepIndex, { forceInstant });
+    if (moved) {
+      notifyStateChanged();
+    }
+    return moved;
   }
 
   function executeKeyAction(action: KeybindingAction): boolean {
@@ -1555,6 +1653,12 @@ export async function mountStage(
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    if (paletteOpen && mountedPalette) {
+      if (mountedPalette.handleKeyDown(event)) {
+        return;
+      }
+    }
+
     const matched = matchKeybinding(event, resolvedKeybindings);
     if (!matched) {
       return;
@@ -1582,6 +1686,7 @@ export async function mountStage(
       id: sceneDef.id,
       index,
       title: sceneDef.title,
+      notes: sceneDef.notes,
       element: sceneElements[index]!,
       active: index === activeIndex,
       stepCount: perSceneSteps[index]!.length,
@@ -1610,6 +1715,69 @@ export async function mountStage(
     };
   }
 
+  mountPaletteImpl = (initialMode: PaletteViewMode = "commands"): void => {
+    mountedPalette = mountCommandPalette(
+      viewportEl,
+      {
+        getSnapshot() {
+          syncSessions();
+          return {
+            scenes: buildSceneSummaries(),
+            bookmarks: buildBookmarks(),
+            sessions: Array.from(sessionRecords.values(), toMountedSessionSummary),
+            focus:
+              focusState.owner === "session"
+                ? { owner: "session", sessionName: focusState.sessionName }
+                : { owner: "stage", sessionName: null },
+            keybindings: resolvedKeybindings,
+            presenterViewOpen,
+          };
+        },
+        onJumpToScene(sceneIdx) {
+          jumpToScene(sceneIdx);
+        },
+        onJumpToBookmark(bookmarkName) {
+          jumpToBookmark(bookmarkName);
+        },
+        onResetSession(sessionName) {
+          resetSession(sessionName);
+        },
+        onDisengageSession() {
+          disengageSession();
+        },
+        onTogglePresenterView() {
+          if (options.onTogglePresenterView) {
+            options.onTogglePresenterView();
+          } else {
+            setPresenterViewOpen(!presenterViewOpen);
+          }
+        },
+        async onUpdateKeybinding(tier, action, chords) {
+          if (options.onUpdateKeybinding) {
+            await options.onUpdateKeybinding(tier, action, chords);
+          } else {
+            const patch =
+              tier === "global"
+                ? { global: { [action]: chords } }
+                : { stage: { [action]: chords } };
+            setKeybindings(resolveKeybindings(resolvedKeybindings, patch));
+          }
+        },
+        async onResetKeybindings() {
+          if (options.onResetKeybindings) {
+            await options.onResetKeybindings();
+          } else {
+            setKeybindings(resolveKeybindings(deck.keybindings));
+          }
+        },
+        onClose() {
+          closePalette();
+        },
+      },
+      initialMode,
+    );
+  };
+
   function toStepSummary(beat: TimelineBeat): StageStepSummary {
     return {
       index: beat.index,
@@ -1632,6 +1800,9 @@ export async function mountStage(
     get sessionLayerElement() {
       return sessionLayerEl;
     },
+    get paletteElement() {
+      return mountedPalette ? mountedPalette.element : null;
+    },
     get focus(): FocusState {
       return focusState.owner === "session"
         ? { owner: "session", sessionName: focusState.sessionName }
@@ -1643,6 +1814,11 @@ export async function mountStage(
     get paletteOpen(): boolean {
       return paletteOpen;
     },
+    get presenterViewOpen(): boolean {
+      return presenterViewOpen;
+    },
+    setKeybindings,
+    setPresenterViewOpen,
     get activeSceneIndex() {
       return activeIndex;
     },
@@ -1713,6 +1889,8 @@ export async function mountStage(
     undo,
     destroy() {
       cancelPendingUnsuppress();
+      mountedPalette?.destroy();
+      mountedPalette = null;
       slotResizeObserver?.disconnect();
       sceneMutationObserver?.disconnect();
       unsubscribeSessionNavigation?.();

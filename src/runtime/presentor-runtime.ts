@@ -4,18 +4,28 @@ import {
   parseKeyChordInit,
   resolveKeybindings,
   type KeybindingAction,
+  type RawKeyChordSpec,
   type RawKeybindingsConfig,
   type ResolvedKeybindings,
 } from "../keybindings/keybindings.js";
 import {
   loadKeybindingsFile,
   resolveDefaultKeybindingsPath,
+  saveKeybindingsFile,
 } from "../keybindings/load-keybindings-file.js";
+import type { PaletteViewMode } from "../palette/command-palette.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import {
   mountPreflightGateView,
   type PreflightGateView,
 } from "../preflight/preflight-gate-view.js";
+import {
+  buildPresenterStateSnapshot,
+  executePresenterActionOnStage,
+  mountPresenterView,
+  type MountedPresenterView,
+  type PresenterAction,
+} from "../presenter/presenter-view.js";
 import {
   createPreflightController,
   type PreflightController,
@@ -43,6 +53,7 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   container?: HTMLElement;
+  presenterContainer?: HTMLElement;
   keybindingsPath?: string;
   keybindings?: RawKeybindingsConfig;
   mode?: LaunchMode;
@@ -250,12 +261,20 @@ export class PresentorRuntime {
   private readonly hostContainer: HTMLElement;
   private readonly ownedContainer: HTMLElement | null;
   private readonly launchMode: LaunchMode;
-  private readonly resolvedKeybindings: ResolvedKeybindings;
+  private readonly keybindingsPath: string;
+  private readonly optionKeybindings: RawKeybindingsConfig | undefined;
+  private userKeybindings: RawKeybindingsConfig | undefined;
+  private settingsOverrides: RawKeybindingsConfig = {};
+  private resolvedKeybindings: ResolvedKeybindings;
   private readonly preflightController: PreflightController;
   private currentViewport: StageDimensions;
   private stageController: MountedStageController | null = null;
   private gateView: PreflightGateView | null = null;
   private unlockTask: Promise<void> | null = null;
+  private readonly customPresenterContainer: HTMLElement | undefined;
+  private ownedPresenterContainer: HTMLElement | null = null;
+  private mountedPresenterView: MountedPresenterView | null = null;
+  private isPresenterViewOpen = false;
   private closed = false;
 
   private constructor(
@@ -264,6 +283,8 @@ export class PresentorRuntime {
     ownedContainer: HTMLElement | null,
     viewport: StageDimensions,
     launchMode: LaunchMode,
+    keybindingsPath: string,
+    userKeybindings: RawKeybindingsConfig | undefined,
     resolvedKeybindings: ResolvedKeybindings,
     options: PresentorRuntimeOptions,
     skipPreflight = false,
@@ -273,7 +294,11 @@ export class PresentorRuntime {
     this.ownedContainer = ownedContainer;
     this.currentViewport = { ...viewport };
     this.launchMode = launchMode;
+    this.keybindingsPath = keybindingsPath;
+    this.userKeybindings = userKeybindings;
+    this.optionKeybindings = options.keybindings;
     this.resolvedKeybindings = resolvedKeybindings;
+    this.customPresenterContainer = options.presenterContainer;
 
     this.preflightController = createPreflightController(deckBundle, {
       skip: skipPreflight,
@@ -302,9 +327,10 @@ export class PresentorRuntime {
     deckDir: string,
     options: PresentorRuntimeOptions = {},
   ): Promise<PresentorRuntime> {
+    const keybindingsPath = options.keybindingsPath ?? resolveDefaultKeybindingsPath();
     const [deckBundle, userKeybindings] = await Promise.all([
       loadDeckFromDirectory(deckDir),
-      loadKeybindingsFile(options.keybindingsPath ?? resolveDefaultKeybindingsPath()),
+      loadKeybindingsFile(keybindingsPath),
     ]);
     const resolvedKeybindings = resolveKeybindings(
       userKeybindings,
@@ -331,6 +357,8 @@ export class PresentorRuntime {
       ownedContainer,
       viewport,
       mode,
+      keybindingsPath,
+      userKeybindings,
       resolvedKeybindings,
       options,
       skipPreflight,
@@ -363,7 +391,23 @@ export class PresentorRuntime {
             viewport: this.currentViewport,
             keybindings: this.resolvedKeybindings,
             sessionHostAdapter,
+            presenterViewOpen: this.isPresenterViewOpen,
+            onTogglePresenterView: () => {
+              this.togglePresenterView();
+            },
+            onUpdateKeybinding: async (tier, action, chords) => {
+              await this.updateKeybinding(tier, action, chords);
+            },
+            onResetKeybindings: async () => {
+              await this.resetKeybindings();
+            },
+            onStateChange: () => {
+              this.syncPresenterViewState();
+            },
           });
+          if (this.isPresenterViewOpen) {
+            this.ensurePresenterViewMounted();
+          }
         }
       })().finally(() => {
         this.unlockTask = null;
@@ -484,6 +528,137 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.paletteOpen : false;
   }
 
+  get paletteElement(): HTMLElement | null {
+    return this.stageController ? this.stageController.paletteElement : null;
+  }
+
+  get presenterViewOpen(): boolean {
+    return this.isPresenterViewOpen;
+  }
+
+  get presenterView(): MountedPresenterView | null {
+    return this.mountedPresenterView;
+  }
+
+  private syncPresenterViewState(): void {
+    if (!this.mountedPresenterView || !this.stageController) {
+      return;
+    }
+    this.mountedPresenterView.update(
+      buildPresenterStateSnapshot(this.deckBundle.title, this.stageController),
+    );
+  }
+
+  private ensurePresenterViewMounted(): void {
+    if (this.closed || !this.stageController || this.mountedPresenterView) {
+      return;
+    }
+    const doc = this.hostContainer.ownerDocument;
+    let targetContainer = this.customPresenterContainer;
+    if (!targetContainer) {
+      this.ownedPresenterContainer = doc.createElement("div");
+      this.ownedPresenterContainer.setAttribute("data-presentor-presenter-window-root", "");
+      doc.body.appendChild(this.ownedPresenterContainer);
+      targetContainer = this.ownedPresenterContainer;
+    }
+
+    this.mountedPresenterView = mountPresenterView({
+      hostContainer: targetContainer,
+      initialState: buildPresenterStateSnapshot(this.deckBundle.title, this.stageController),
+      onAction: (action: PresenterAction) => {
+        if (this.stageController) {
+          executePresenterActionOnStage(this.stageController, action);
+        }
+      },
+    });
+  }
+
+  openPresenterView(): MountedPresenterView | null {
+    if (this.closed) {
+      return null;
+    }
+    this.isPresenterViewOpen = true;
+    this.stageController?.setPresenterViewOpen(true);
+    this.ensurePresenterViewMounted();
+    return this.mountedPresenterView;
+  }
+
+  closePresenterView(): void {
+    this.isPresenterViewOpen = false;
+    this.mountedPresenterView?.destroy();
+    this.mountedPresenterView = null;
+    this.ownedPresenterContainer?.remove();
+    this.ownedPresenterContainer = null;
+    this.stageController?.setPresenterViewOpen(false);
+  }
+
+  togglePresenterView(): boolean {
+    if (this.isPresenterViewOpen) {
+      this.closePresenterView();
+    } else {
+      this.openPresenterView();
+    }
+    return this.isPresenterViewOpen;
+  }
+
+  async updateKeybinding(
+    tier: "global" | "stage",
+    action: KeybindingAction,
+    chords: RawKeyChordSpec,
+  ): Promise<ResolvedKeybindings> {
+    const patch: RawKeybindingsConfig =
+      tier === "global"
+        ? { global: { [action]: chords } }
+        : { stage: { [action]: chords } };
+
+    const nextUserResolved = resolveKeybindings(this.userKeybindings, patch);
+    const persistedUserConfig: RawKeybindingsConfig = {
+      global: { ...nextUserResolved.global },
+      stage: { ...nextUserResolved.stage },
+    };
+    this.userKeybindings = persistedUserConfig;
+    this.settingsOverrides = {
+      global: {
+        ...this.settingsOverrides.global,
+        ...(tier === "global" ? { [action]: nextUserResolved.global[action as keyof ResolvedKeybindings["global"]] } : {}),
+      },
+      stage: {
+        ...this.settingsOverrides.stage,
+        ...(tier === "stage" ? { [action]: nextUserResolved.stage[action as keyof ResolvedKeybindings["stage"]] } : {}),
+      },
+    };
+
+    await saveKeybindingsFile(persistedUserConfig, this.keybindingsPath);
+
+    this.resolvedKeybindings = resolveKeybindings(
+      this.userKeybindings,
+      this.deckBundle.keybindings,
+      this.optionKeybindings,
+      this.settingsOverrides,
+    );
+    this.stageController?.setKeybindings(this.resolvedKeybindings);
+    return this.resolvedKeybindings;
+  }
+
+  async resetKeybindings(): Promise<ResolvedKeybindings> {
+    const defaults = resolveKeybindings();
+    const persistedDefaults: RawKeybindingsConfig = {
+      global: { ...defaults.global },
+      stage: { ...defaults.stage },
+    };
+    this.userKeybindings = persistedDefaults;
+    this.settingsOverrides = {};
+    await saveKeybindingsFile(persistedDefaults, this.keybindingsPath);
+
+    this.resolvedKeybindings = resolveKeybindings(
+      this.userKeybindings,
+      this.deckBundle.keybindings,
+      this.optionKeybindings,
+    );
+    this.stageController?.setKeybindings(this.resolvedKeybindings);
+    return this.resolvedKeybindings;
+  }
+
   engageSession(sessionName: string): boolean {
     return this.stageController ? this.stageController.engageSession(sessionName) : false;
   }
@@ -584,8 +759,8 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.forceStepBack() : false;
   }
 
-  openPalette(): void {
-    this.stageController?.openPalette();
+  openPalette(initialMode?: PaletteViewMode): void {
+    this.stageController?.openPalette(initialMode);
   }
 
   closePalette(): void {
@@ -625,11 +800,23 @@ export class PresentorRuntime {
       return false;
     }
 
-    const win = this.viewportElement.ownerDocument.defaultView ?? window;
+    const doc = this.viewportElement.ownerDocument;
+    const win = doc.defaultView ?? window;
     const init: KeyboardEventInit =
       typeof keyOrInit === "string"
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
+
+    // 0. While the Presenter Command Palette is open, all keys route strictly to the Palette UI
+    if (this.paletteOpen) {
+      const activeEl = doc.activeElement;
+      const paletteEl = this.paletteElement;
+      const target: EventTarget =
+        activeEl && paletteEl && paletteEl.contains(activeEl) ? activeEl : win;
+      const event = new win.KeyboardEvent("keydown", init);
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
 
     // 1. Global-tier presenter chords are intercepted at window level regardless of focus owner
     const globalMatch = matchGlobalKeybinding(
@@ -697,6 +884,7 @@ export class PresentorRuntime {
       }
     }
 
+    this.closePresenterView();
     this.gateView?.destroy();
     this.gateView = null;
     this.stageController?.destroy();

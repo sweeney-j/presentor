@@ -26,7 +26,30 @@ export {
 export {
   loadKeybindingsFile,
   resolveDefaultKeybindingsPath,
+  saveKeybindingsFile,
 } from "./keybindings/load-keybindings-file.js";
+export {
+  mountCommandPalette,
+  type CommandPaletteCallbacks,
+  type CommandPaletteContextSnapshot,
+  type MountedCommandPalette,
+  type PaletteCommandDescriptor,
+  type PaletteCommandKind,
+  type PaletteViewMode,
+} from "./palette/command-palette.js";
+export {
+  buildPresenterStateSnapshot,
+  executePresenterActionOnStage,
+  formatElapsedTimer,
+  mountPresenterView,
+  type MountPresenterViewOptions,
+  type MountedPresenterView,
+  type PresenterAction,
+  type PresenterSessionStatus,
+  type PresenterStateSnapshot,
+  type PresenterStepInfo,
+  type PresenterTimerSnapshot,
+} from "./presenter/presenter-view.js";
 export {
   computeStageLayout,
   mountStage,
