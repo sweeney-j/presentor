@@ -1,3 +1,5 @@
+import type { RawKeybindingsConfig } from "../keybindings/keybindings.js";
+
 export interface StageDimensions {
   width: number;
   height: number;
@@ -31,6 +33,7 @@ export interface LoadedDeckBundle {
   stage: StageDimensions;
   sessions: Record<string, SessionDefinition>;
   scenes: LoadedSceneDefinition[];
+  keybindings?: RawKeybindingsConfig;
 }
 
 export interface StageLayoutMetrics {
@@ -112,6 +115,10 @@ export interface SessionSlotGeometry {
   readonly rotationDeg: number;
 }
 
+export type FocusState =
+  | { readonly owner: "stage"; readonly sessionName: null }
+  | { readonly owner: "session"; readonly sessionName: string };
+
 export interface MountedSessionSummary {
   readonly name: string;
   readonly initialUrl: string;
@@ -119,6 +126,7 @@ export interface MountedSessionSummary {
   readonly defaultViewport: StageDimensions;
   readonly viewport: StageDimensions;
   readonly visible: boolean;
+  readonly focused: boolean;
   readonly hostElement: HTMLElement;
   readonly frameElement: HTMLIFrameElement;
   readonly activeSlotElement: HTMLElement | null;

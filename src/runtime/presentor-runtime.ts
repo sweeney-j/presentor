@@ -1,7 +1,20 @@
+import {
+  matchGlobalKeybinding,
+  parseKeyChordInit,
+  resolveKeybindings,
+  type KeybindingAction,
+  type RawKeybindingsConfig,
+  type ResolvedKeybindings,
+} from "../keybindings/keybindings.js";
+import {
+  loadKeybindingsFile,
+  resolveDefaultKeybindingsPath,
+} from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
 import { mountStage, type MountedStageController } from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
+  FocusState,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
@@ -14,6 +27,8 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   container?: HTMLElement;
+  keybindingsPath?: string;
+  keybindings?: RawKeybindingsConfig;
 }
 
 export interface DeckSummary {
@@ -22,70 +37,7 @@ export interface DeckSummary {
   readonly stage: StageDimensions;
   readonly sceneCount: number;
   readonly sessions: Readonly<Record<string, SessionDefinition>>;
-}
-
-function parseKeyChordInit(chord: string): KeyboardEventInit {
-  if (chord === " " || chord === "Space") {
-    return { key: " ", code: "Space", bubbles: true, cancelable: true };
-  }
-
-  const tokens = chord.split("+").filter((part) => part.length > 0);
-  let shiftKey = false;
-  let ctrlKey = false;
-  let altKey = false;
-  let metaKey = false;
-  let rawKey = chord;
-
-  if (tokens.length > 1) {
-    rawKey = tokens[tokens.length - 1]!;
-    for (let i = 0; i < tokens.length - 1; i++) {
-      const mod = tokens[i]!.toLowerCase();
-      if (mod === "shift") shiftKey = true;
-      else if (mod === "ctrl" || mod === "control") ctrlKey = true;
-      else if (mod === "alt" || mod === "option" || mod === "opt") altKey = true;
-      else if (mod === "cmd" || mod === "meta" || mod === "command" || mod === "super") {
-        metaKey = true;
-      }
-    }
-  }
-
-  if (rawKey === "Space" || rawKey === " ") {
-    return {
-      key: " ",
-      code: "Space",
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
-    };
-  }
-
-  if (rawKey.length === 1 && /^[a-zA-Z]$/.test(rawKey)) {
-    const key = shiftKey ? rawKey.toUpperCase() : rawKey.toLowerCase();
-    return {
-      key,
-      code: `Key${rawKey.toUpperCase()}`,
-      shiftKey,
-      ctrlKey,
-      altKey,
-      metaKey,
-      bubbles: true,
-      cancelable: true,
-    };
-  }
-
-  return {
-    key: rawKey,
-    code: rawKey,
-    shiftKey,
-    ctrlKey,
-    altKey,
-    metaKey,
-    bubbles: true,
-    cancelable: true,
-  };
+  readonly keybindings?: RawKeybindingsConfig;
 }
 
 export class PresentorRuntime {
@@ -108,7 +60,15 @@ export class PresentorRuntime {
     deckDir: string,
     options: PresentorRuntimeOptions = {},
   ): Promise<PresentorRuntime> {
-    const deckBundle = await loadDeckFromDirectory(deckDir);
+    const [deckBundle, userKeybindings] = await Promise.all([
+      loadDeckFromDirectory(deckDir),
+      loadKeybindingsFile(options.keybindingsPath ?? resolveDefaultKeybindingsPath()),
+    ]);
+    const resolvedKeybindings = resolveKeybindings(
+      userKeybindings,
+      deckBundle.keybindings,
+      options.keybindings,
+    );
     const viewport = options.viewport ?? { ...deckBundle.stage };
 
     let ownedContainer: HTMLElement | null = null;
@@ -123,6 +83,7 @@ export class PresentorRuntime {
     const stageController = await mountStage(deckBundle, {
       hostContainer,
       viewport,
+      keybindings: resolvedKeybindings,
     });
 
     return new PresentorRuntime(deckBundle, stageController, ownedContainer);
@@ -143,6 +104,7 @@ export class PresentorRuntime {
       stage: { ...this.deckBundle.stage },
       sceneCount: this.deckBundle.scenes.length,
       sessions: sessionsCopy,
+      keybindings: this.deckBundle.keybindings,
     };
   }
 
@@ -156,6 +118,26 @@ export class PresentorRuntime {
 
   get sessionLayerElement(): HTMLElement {
     return this.stageController.sessionLayerElement;
+  }
+
+  get focus(): FocusState {
+    return this.stageController.focus;
+  }
+
+  get keybindings(): ResolvedKeybindings {
+    return this.stageController.keybindings;
+  }
+
+  get paletteOpen(): boolean {
+    return this.stageController.paletteOpen;
+  }
+
+  engageSession(sessionName: string): boolean {
+    return this.stageController.engageSession(sessionName);
+  }
+
+  disengageSession(): boolean {
+    return this.stageController.disengageSession();
   }
 
   get activeSceneIndex(): number {
@@ -218,6 +200,30 @@ export class PresentorRuntime {
     return this.stageController.stepBack();
   }
 
+  forceStepForward(): boolean {
+    return this.stageController.forceStepForward();
+  }
+
+  forceStepBack(): boolean {
+    return this.stageController.forceStepBack();
+  }
+
+  openPalette(): void {
+    this.stageController.openPalette();
+  }
+
+  closePalette(): void {
+    this.stageController.closePalette();
+  }
+
+  togglePalette(): boolean {
+    return this.stageController.togglePalette();
+  }
+
+  executeKeyAction(action: KeybindingAction): boolean {
+    return this.stageController.executeKeyAction(action);
+  }
+
   nextBookmark(): boolean {
     return this.stageController.nextBookmark();
   }
@@ -238,14 +244,60 @@ export class PresentorRuntime {
     return this.stageController.undo();
   }
 
-  pressKey(keyOrInit: string | KeyboardEventInit): void {
+  pressKey(keyOrInit: string | KeyboardEventInit): boolean {
     const win = this.viewportElement.ownerDocument.defaultView ?? window;
     const init: KeyboardEventInit =
       typeof keyOrInit === "string"
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
 
-    win.dispatchEvent(new win.KeyboardEvent("keydown", init));
+    // 1. Global-tier presenter chords are intercepted at window level regardless of focus owner
+    const globalMatch = matchGlobalKeybinding(
+      {
+        key: init.key ?? "",
+        code: init.code,
+        metaKey: init.metaKey,
+        ctrlKey: init.ctrlKey,
+        altKey: init.altKey,
+        shiftKey: init.shiftKey,
+      },
+      this.keybindings,
+    );
+    if (globalMatch) {
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    // 2. When a Session holds focus, all non-global keys route strictly to the Target App
+    const currentFocus = this.focus;
+    if (currentFocus.owner === "session") {
+      const focusedSession = this.getSession(currentFocus.sessionName);
+      if (focusedSession) {
+        try {
+          const innerDoc = focusedSession.frameElement.contentDocument;
+          const innerWin = focusedSession.frameElement.contentWindow;
+          if (innerDoc && innerWin && "KeyboardEvent" in innerWin) {
+            const innerTarget = innerDoc.activeElement ?? innerDoc.body ?? innerDoc;
+            const InnerKeyboardEvent = (
+              innerWin as Window & { KeyboardEvent: typeof KeyboardEvent }
+            ).KeyboardEvent;
+            innerTarget.dispatchEvent(new InnerKeyboardEvent("keydown", init));
+            return false;
+          }
+        } catch {
+          // Cross-origin frame
+        }
+      }
+      const event = new win.KeyboardEvent("keydown", init);
+      win.dispatchEvent(event);
+      return false;
+    }
+
+    // 3. Stage Focus: dispatch to Stage window
+    const event = new win.KeyboardEvent("keydown", init);
+    win.dispatchEvent(event);
+    return event.defaultPrevented;
   }
 
   async close(): Promise<void> {

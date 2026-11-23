@@ -5,6 +5,7 @@ export type LaunchMode = "present" | "dev";
 export interface ParsedCliInvocation {
   mode: LaunchMode;
   deckDir: string;
+  keybindingsPath?: string;
 }
 
 export function parseCliArgs(
@@ -13,6 +14,7 @@ export function parseCliArgs(
 ): ParsedCliInvocation {
   let mode: LaunchMode = "present";
   let deckArg: string | undefined;
+  let keybindingsArg: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
@@ -23,6 +25,15 @@ export function parseCliArgs(
     }
     if (token.startsWith("--deck=")) {
       deckArg = token.slice("--deck=".length);
+      continue;
+    }
+    if (token === "--keybindings" && argv[i + 1]) {
+      keybindingsArg = argv[i + 1]!;
+      i++;
+      continue;
+    }
+    if (token.startsWith("--keybindings=")) {
+      keybindingsArg = token.slice("--keybindings=".length);
       continue;
     }
     if (token === "--mode" && argv[i + 1]) {
@@ -62,5 +73,6 @@ export function parseCliArgs(
   return {
     mode,
     deckDir: path.resolve(cwd, deckArg),
+    ...(keybindingsArg ? { keybindingsPath: path.resolve(cwd, keybindingsArg) } : {}),
   };
 }
