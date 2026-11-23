@@ -9,7 +9,7 @@ import { test, expect, _electron as electron } from "@playwright/test";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 interface TelemetrySnapshot {
-  kind: "boot" | "after-write" | "viewport";
+  kind: "boot" | "after-write" | "viewport" | "bridge";
   bootCount: number;
   innerWidth: number;
   innerHeight: number;
@@ -17,6 +17,8 @@ interface TelemetrySnapshot {
   cookie: string;
   indexedDbDraft: string | null;
   serverRequestCookieHeader: string;
+  bridgeCustomEvents?: Array<{ event: string; payload: unknown }>;
+  bridgePostMessages?: Array<{ source?: string; type?: string; event: string; payload: unknown }>;
 }
 
 test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobile virtual viewports without reloading, layers HTML callouts above Sessions, and resets ephemeral storage across restarts", async () => {
@@ -69,6 +71,8 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
     <h1 id="target-heading">Restricted Target App</h1>
     <script>
       window.__bootCount = (window.__bootCount || 0) + 1;
+      window.__bridgeCustomEvents = [];
+      window.__bridgePostMessages = [];
 
       function openDb() {
         return new Promise((resolve, reject) => {
@@ -126,12 +130,26 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
             localStorageToken: localStorage.getItem("rehearsal_token"),
             cookie: document.cookie,
             indexedDbDraft,
+            ...(kind === "bridge"
+              ? {
+                  bridgeCustomEvents: window.__bridgeCustomEvents,
+                  bridgePostMessages: window.__bridgePostMessages,
+                }
+              : {}),
           }),
         });
       }
 
       window.addEventListener("resize", () => {
         sendTelemetry("viewport");
+      });
+
+      window.addEventListener("presentor:message", (event) => {
+        window.__bridgeCustomEvents.push({
+          event: event.detail ? event.detail.event : undefined,
+          payload: event.detail ? event.detail.payload : undefined,
+        });
+        sendTelemetry("bridge");
       });
 
       window.addEventListener("message", async (event) => {
@@ -143,6 +161,9 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
           await sendTelemetry("after-write");
         } else if (event.data === "report-viewport") {
           await sendTelemetry("viewport");
+        } else if (event.data && typeof event.data === "object" && "event" in event.data) {
+          window.__bridgePostMessages.push(event.data);
+          await sendTelemetry("bridge");
         }
       });
 
@@ -247,6 +268,15 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
           }
         </style>
         <presentor-session name="demo" viewport="390x844"></presentor-session>
+        <script type="module">
+          export default function (scene) {
+            scene.step({
+              enter() {
+                scene.session("demo").send("highlight-mobile", { badge: "LIVE" });
+              },
+            });
+          }
+        </script>
       `,
       "utf8",
     );
@@ -331,6 +361,33 @@ test("strips X-Frame-Options & CSP frame-ancestors headers, scales desktop/mobil
           localStorageToken: "dirty-run-1",
         });
       expect(htmlPageLoads).toBe(1);
+
+      // Step once more on Scene 3 to dispatch zero-dependency Bridge event into cross-origin Target App
+      await page1.keyboard.press("ArrowRight");
+      await expect
+        .poll(
+          () =>
+            telemetryEvents.find(
+              (e) =>
+                e.kind === "bridge" &&
+                (e.bridgeCustomEvents?.length ?? 0) === 1 &&
+                (e.bridgePostMessages?.length ?? 0) === 1,
+            ) ?? null,
+          { timeout: 4000 },
+        )
+        .toMatchObject({
+          kind: "bridge",
+          bootCount: 1,
+          bridgeCustomEvents: [{ event: "highlight-mobile", payload: { badge: "LIVE" } }],
+          bridgePostMessages: [
+            {
+              source: "presentor",
+              type: "presentor:message",
+              event: "highlight-mobile",
+              payload: { badge: "LIVE" },
+            },
+          ],
+        });
     } finally {
       await app1.close();
     }

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from "electron";
 import { parseCliArgs, type LaunchMode } from "../cli-args.js";
 import {
   matchGlobalKeybinding,
@@ -37,6 +37,18 @@ function resolveTargetLaunch(): {
     deckDir: parsed.deckDir,
     keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
   };
+}
+
+function findChildFrameByName(
+  sender: WebContents,
+  sessionName: string,
+): WebFrameMain | undefined {
+  if (sender.isDestroyed()) {
+    return undefined;
+  }
+  return sender.mainFrame.framesInSubtree.find(
+    (frame) => frame !== sender.mainFrame && frame.name === sessionName,
+  );
 }
 
 async function createStageWindow(
@@ -89,6 +101,48 @@ async function createStageWindow(
     }
   });
 
+  const emitSubframeNavigation = (
+    url: string,
+    isMainFrame: boolean,
+    frameProcessId: number,
+    frameRoutingId: number,
+  ): void => {
+    if (isMainFrame || win.isDestroyed() || win.webContents.isDestroyed()) {
+      return;
+    }
+    const childFrame = win.webContents.mainFrame.framesInSubtree.find(
+      (f) => f.processId === frameProcessId && f.routingId === frameRoutingId,
+    );
+    if (childFrame?.name) {
+      win.webContents.send("presentor:session-did-navigate", {
+        sessionName: childFrame.name,
+        url,
+      });
+    }
+  };
+
+  win.webContents.on(
+    "did-frame-navigate",
+    (
+      _event,
+      url,
+      _httpResponseCode,
+      _httpStatusText,
+      isMainFrame,
+      frameProcessId,
+      frameRoutingId,
+    ) => {
+      emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
+    },
+  );
+
+  win.webContents.on(
+    "did-navigate-in-page",
+    (_event, url, isMainFrame, frameProcessId, frameRoutingId) => {
+      emitSubframeNavigation(url, isMainFrame, frameProcessId, frameRoutingId);
+    },
+  );
+
   const rendererHtmlPath = path.join(currentDir, "..", "renderer", "index.html");
   await win.loadFile(rendererHtmlPath);
   return win;
@@ -120,6 +174,38 @@ async function bootstrap(): Promise<void> {
   });
   ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
   ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
+
+  ipcMain.handle(
+    "presentor:bridge-custom-event",
+    async (
+      ipcEvent,
+      req: { sessionName: string; event: string; payload: unknown },
+    ): Promise<boolean> => {
+      const targetFrame = findChildFrameByName(ipcEvent.sender, req.sessionName);
+      if (!targetFrame || targetFrame.isDestroyed()) {
+        return false;
+      }
+      const detailJson = JSON.stringify({ event: req.event, payload: req.payload });
+      await targetFrame.executeJavaScript(
+        `window.dispatchEvent(new CustomEvent("presentor:message", { detail: ${detailJson} }));`,
+      );
+      return true;
+    },
+  );
+
+  ipcMain.handle(
+    "presentor:navigate-session",
+    async (ipcEvent, req: { sessionName: string; url: string }): Promise<boolean> => {
+      const targetFrame = findChildFrameByName(ipcEvent.sender, req.sessionName);
+      if (!targetFrame || targetFrame.isDestroyed()) {
+        return false;
+      }
+      await targetFrame.executeJavaScript(
+        `window.location.assign(${JSON.stringify(req.url)});`,
+      );
+      return true;
+    },
+  );
 
   let cleanupStarted = false;
   let cleanupFinished = false;

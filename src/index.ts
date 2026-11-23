@@ -32,6 +32,7 @@ export {
   mountStage,
   type MountStageOptions,
   type MountedStageController,
+  type SessionHostAdapter,
 } from "./stage/mount-stage.js";
 export {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
@@ -56,9 +57,12 @@ export type {
   PreflightServiceStatus,
   PreflightStateSnapshot,
   PreflightStatus,
+  PresentorBridgeEnvelope,
   SceneHandle,
   SceneScriptDescriptor,
+  SceneSessionHandle,
   SceneStepDefinition,
+  SessionBridgeMessage,
   SessionDefinition,
   SessionReadinessStatus,
   SessionSlotGeometry,

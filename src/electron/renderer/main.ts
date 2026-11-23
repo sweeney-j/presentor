@@ -3,7 +3,11 @@ import {
   mountPreflightGateView,
   type PreflightGateView,
 } from "../../preflight/preflight-gate-view.js";
-import { mountStage, type MountedStageController } from "../../stage/mount-stage.js";
+import {
+  mountStage,
+  type MountedStageController,
+  type SessionHostAdapter,
+} from "../../stage/mount-stage.js";
 import type { LoadedDeckBundle, PreflightStateSnapshot } from "../../stage/types.js";
 
 interface PresentorHostBridge {
@@ -14,6 +18,15 @@ interface PresentorHostBridge {
   getPreflightState(): Promise<PreflightStateSnapshot>;
   retryPreflight(): Promise<PreflightStateSnapshot>;
   onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
+  dispatchSessionCustomEvent?(
+    sessionName: string,
+    event: string,
+    payload: unknown,
+  ): Promise<boolean>;
+  navigateSessionFrame?(sessionName: string, url: string): Promise<boolean>;
+  onSessionDidNavigate?(
+    listener: (data: { sessionName: string; url: string }) => void,
+  ): () => void;
 }
 
 declare global {
@@ -24,16 +37,43 @@ declare global {
 
 async function bootStageRenderer(): Promise<void> {
   const rootEl = document.getElementById("stage-root");
-  if (!rootEl || !window.presentorHost) {
+  const maybeHost = window.presentorHost;
+  if (!rootEl || !maybeHost) {
     throw new Error("Presentor Stage host bridge is unavailable.");
   }
+  const host: PresentorHostBridge = maybeHost;
 
-  const host = window.presentorHost;
   const [deck, keybindings] = await Promise.all([
     host.getDeck(),
     host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
   ]);
   document.title = deck.title ? `${deck.title} — Presentor` : "Presentor";
+
+  const sessionHostAdapter: SessionHostAdapter = {
+    dispatchCustomEvent(sessionName, _frameElement, event, payload): boolean {
+      if (!host.dispatchSessionCustomEvent) {
+        return false;
+      }
+      void host.dispatchSessionCustomEvent(sessionName, event, payload);
+      return true;
+    },
+    navigateFrame(sessionName, frameElement, url): boolean {
+      if (frameElement.getAttribute("src") === url && host.navigateSessionFrame) {
+        void host.navigateSessionFrame(sessionName, url);
+        return true;
+      }
+      frameElement.src = url;
+      return true;
+    },
+    onSessionDidNavigate(listener): () => void {
+      if (!host.onSessionDidNavigate) {
+        return () => {};
+      }
+      return host.onSessionDidNavigate(({ sessionName, url }) => {
+        listener(sessionName, url);
+      });
+    },
+  };
 
   let stageController: MountedStageController | null = null;
   let gateView: PreflightGateView | null = null;
@@ -54,6 +94,7 @@ async function bootStageRenderer(): Promise<void> {
             height: window.innerHeight,
           },
           keybindings,
+          sessionHostAdapter,
           onDisengageSession: () => {
             host.notifyDisengageSession?.();
           },

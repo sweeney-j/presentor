@@ -24,6 +24,7 @@ import {
   computeStageLayout,
   mountStage,
   type MountedStageController,
+  type SessionHostAdapter,
 } from "../stage/mount-stage.js";
 import type {
   BookmarkSummary,
@@ -60,6 +61,188 @@ export interface DeckSummary {
   readonly sessions: Readonly<Record<string, SessionDefinition>>;
   readonly preflight?: PreflightDefinition;
   readonly keybindings?: RawKeybindingsConfig;
+}
+
+interface HappyDomNavigationSettings {
+  beforeContentCallback: ((targetWindow: Window & typeof globalThis) => void) | null;
+}
+
+interface HappyDomApiLike {
+  settings: {
+    navigation: HappyDomNavigationSettings;
+  };
+}
+
+function createHappyDomSessionHostAdapter(
+  hostWindow: (Window & typeof globalThis) | null,
+): SessionHostAdapter | undefined {
+  const happyDomApi = (hostWindow as unknown as { happyDOM?: HappyDomApiLike } | null)
+    ?.happyDOM;
+  if (!hostWindow || !happyDomApi?.settings?.navigation) {
+    return undefined;
+  }
+
+  const navSettings = happyDomApi.settings.navigation;
+  const previousCallback = navSettings.beforeContentCallback;
+  const frameElementBySession = new Map<string, HTMLIFrameElement>();
+  const targetWindowBySession = new Map<string, Window & typeof globalThis>();
+  const navigationListeners = new Set<(sessionName: string, url: string) => void>();
+  const instrumentedWindows = new WeakSet<Window>();
+
+  function emitNavigation(sessionName: string, url: string): void {
+    for (const listener of navigationListeners) {
+      listener(sessionName, url);
+    }
+  }
+
+  function matchSessionForTargetWindow(
+    targetWindow: Window & typeof globalThis,
+  ): string | undefined {
+    const probeToken = {};
+    let matchedSession: string | undefined;
+    Object.defineProperty(targetWindow, "opener", {
+      value: probeToken,
+      configurable: true,
+    });
+    try {
+      for (const [sessionName, frameEl] of frameElementBySession.entries()) {
+        if (frameEl.contentWindow?.opener === probeToken) {
+          matchedSession = sessionName;
+          break;
+        }
+      }
+    } finally {
+      delete (targetWindow as { opener?: unknown }).opener;
+    }
+    if (matchedSession !== undefined) {
+      return matchedSession;
+    }
+
+    for (const [sessionName, prevWin] of targetWindowBySession.entries()) {
+      if (prevWin.closed) {
+        return sessionName;
+      }
+    }
+    return undefined;
+  }
+
+  function instrumentTargetWindowHistory(
+    sessionName: string,
+    targetWindow: Window & typeof globalThis,
+  ): void {
+    if (instrumentedWindows.has(targetWindow)) {
+      return;
+    }
+    instrumentedWindows.add(targetWindow);
+
+    const origPushState = targetWindow.history.pushState.bind(targetWindow.history);
+    targetWindow.history.pushState = (...args: Parameters<History["pushState"]>): void => {
+      origPushState(...args);
+      emitNavigation(sessionName, targetWindow.location.href);
+    };
+
+    const origReplaceState = targetWindow.history.replaceState.bind(targetWindow.history);
+    targetWindow.history.replaceState = (
+      ...args: Parameters<History["replaceState"]>
+    ): void => {
+      origReplaceState(...args);
+      emitNavigation(sessionName, targetWindow.location.href);
+    };
+
+    targetWindow.addEventListener("popstate", () => {
+      emitNavigation(sessionName, targetWindow.location.href);
+    });
+    targetWindow.addEventListener("hashchange", () => {
+      emitNavigation(sessionName, targetWindow.location.href);
+    });
+  }
+
+  const ourCallback = (targetWindow: Window & typeof globalThis): void => {
+    previousCallback?.(targetWindow);
+    const sessionName = matchSessionForTargetWindow(targetWindow);
+    if (!sessionName) {
+      return;
+    }
+    targetWindowBySession.set(sessionName, targetWindow);
+    instrumentTargetWindowHistory(sessionName, targetWindow);
+    emitNavigation(sessionName, targetWindow.location.href);
+  };
+
+  navSettings.beforeContentCallback = ourCallback;
+
+  return {
+    registerFrame(sessionName: string, frameElement: HTMLIFrameElement): void {
+      frameElementBySession.set(sessionName, frameElement);
+    },
+    postBridgeMessage(
+      sessionName: string,
+      _frameElement: HTMLIFrameElement,
+      envelope,
+    ): boolean {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return false;
+      }
+      targetWin.postMessage(envelope, "*");
+      return true;
+    },
+    dispatchCustomEvent(
+      sessionName: string,
+      _frameElement: HTMLIFrameElement,
+      event: string,
+      payload: unknown,
+    ): boolean {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return false;
+      }
+      let clonedPayload = payload;
+      try {
+        clonedPayload = structuredClone(payload);
+      } catch {
+        // Keep original reference if payload is not structured-cloneable
+      }
+      const ev = new targetWin.CustomEvent("presentor:message", {
+        detail: { event, payload: clonedPayload },
+      });
+      targetWin.dispatchEvent(ev);
+      return true;
+    },
+    navigateFrame(
+      _sessionName: string,
+      frameElement: HTMLIFrameElement,
+      url: string,
+    ): boolean {
+      if (frameElement.getAttribute("src") === url) {
+        frameElement.setAttribute("src", "");
+      }
+      frameElement.setAttribute("src", url);
+      return true;
+    },
+    getFrameUrl(sessionName: string): string | null {
+      const targetWin = targetWindowBySession.get(sessionName);
+      if (!targetWin || targetWin.closed) {
+        return null;
+      }
+      return targetWin.location.href;
+    },
+    onSessionDidNavigate(
+      listener: (sessionName: string, url: string) => void,
+    ): () => void {
+      navigationListeners.add(listener);
+      return () => {
+        navigationListeners.delete(listener);
+      };
+    },
+    dispose(): void {
+      if (navSettings.beforeContentCallback === ourCallback) {
+        navSettings.beforeContentCallback = previousCallback;
+      }
+      navigationListeners.clear();
+      frameElementBySession.clear();
+      targetWindowBySession.clear();
+    },
+  };
 }
 
 export class PresentorRuntime {
@@ -170,10 +353,16 @@ export class PresentorRuntime {
         this.gateView?.destroy();
         this.gateView = null;
         if (!this.closed) {
+          const hostWindow =
+            (this.hostContainer.ownerDocument.defaultView as
+              | (Window & typeof globalThis)
+              | null) ?? null;
+          const sessionHostAdapter = createHappyDomSessionHostAdapter(hostWindow);
           this.stageController = await mountStage(this.deckBundle, {
             hostContainer: this.hostContainer,
             viewport: this.currentViewport,
             keybindings: this.resolvedKeybindings,
+            sessionHostAdapter,
           });
         }
       })().finally(() => {
@@ -327,6 +516,13 @@ export class PresentorRuntime {
 
   getSession(name: string): MountedSessionSummary | undefined {
     return this.stageController?.getSession(name);
+  }
+
+  resetSession(name: string): void {
+    if (!this.stageController) {
+      throw new Error("Stage is locked until Preflight succeeds.");
+    }
+    this.stageController.resetSession(name);
   }
 
   get activeStepIndex(): number {

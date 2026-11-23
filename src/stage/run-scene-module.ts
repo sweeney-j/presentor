@@ -1,10 +1,16 @@
-import type { SceneHandle, SceneScriptDescriptor, SceneStepDefinition } from "./types.js";
+import type {
+  SceneHandle,
+  SceneScriptDescriptor,
+  SceneSessionHandle,
+  SceneStepDefinition,
+} from "./types.js";
 
 let globalModuleNonce = 0;
 
 export interface SceneRegistrationHooks {
   onRegisterStep?(definition: SceneStepDefinition): void;
   onRegisterBookmark?(name: string): void;
+  onResolveSession?(name: string): SceneSessionHandle;
 }
 
 export function createSceneHandle(
@@ -29,6 +35,12 @@ export function createSceneHandle(
     },
     bookmark(name: string): void {
       hooks.onRegisterBookmark?.(name);
+    },
+    session(name: string): SceneSessionHandle {
+      if (!hooks.onResolveSession) {
+        throw new Error(`Unknown Session "${name}".`);
+      }
+      return hooks.onResolveSession(name);
     },
   };
 }
