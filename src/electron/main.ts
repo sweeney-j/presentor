@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain } from "electron";
-import { parseCliArgs } from "../cli-args.js";
+import { parseCliArgs, type LaunchMode } from "../cli-args.js";
 import {
   matchGlobalKeybinding,
   resolveKeybindings,
@@ -12,20 +12,28 @@ import {
   resolveDefaultKeybindingsPath,
 } from "../keybindings/load-keybindings-file.js";
 import { loadDeckFromDirectory } from "../manifest/load-deck.js";
+import { createPreflightController } from "../preflight/preflight-runner.js";
 import type { LoadedDeckBundle } from "../stage/types.js";
 import { createEphemeralStageSession } from "./session-partition.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveLaunchConfig(): { deckDir: string; keybindingsPath: string } {
+function resolveTargetLaunch(): {
+  mode: LaunchMode;
+  deckDir: string;
+  keybindingsPath: string;
+} {
   if (process.env.PRESENTOR_DECK_DIR) {
+    const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
     return {
+      mode: envMode,
       deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
       keybindingsPath: resolveDefaultKeybindingsPath(),
     };
   }
   const parsed = parseCliArgs(process.argv.slice(1), process.cwd());
   return {
+    mode: parsed.mode,
     deckDir: parsed.deckDir,
     keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
   };
@@ -87,25 +95,58 @@ async function createStageWindow(
 }
 
 async function bootstrap(): Promise<void> {
-  const { deckDir, keybindingsPath } = resolveLaunchConfig();
+  const { mode, deckDir, keybindingsPath } = resolveTargetLaunch();
   const [deckBundle, userKeybindings] = await Promise.all([
     loadDeckFromDirectory(deckDir),
     loadKeybindingsFile(keybindingsPath),
   ]);
   const resolvedKeybindings = resolveKeybindings(userKeybindings, deckBundle.keybindings);
 
+  const preflightController = createPreflightController(deckBundle, {
+    skip: mode === "dev",
+    onUpdate: (snapshot) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("presentor:preflight-update", snapshot);
+        }
+      }
+    },
+  });
+
   ipcMain.handle("presentor:get-deck", () => deckBundle);
   ipcMain.handle("presentor:get-keybindings", () => resolvedKeybindings);
   ipcMain.on("presentor:disengage-session", (event) => {
     event.sender.focus();
   });
+  ipcMain.handle("presentor:get-preflight-state", () => preflightController.getSnapshot());
+  ipcMain.handle("presentor:retry-preflight", () => preflightController.retry());
 
-  await app.whenReady();
-  await createStageWindow(deckBundle, resolvedKeybindings);
+  let cleanupStarted = false;
+  let cleanupFinished = false;
+
+  app.on("before-quit", (event) => {
+    if (cleanupFinished) {
+      return;
+    }
+    event.preventDefault();
+    if (cleanupStarted) {
+      return;
+    }
+    cleanupStarted = true;
+    void preflightController.close().finally(() => {
+      cleanupFinished = true;
+      app.quit();
+    });
+  });
 
   app.on("window-all-closed", () => {
     app.quit();
   });
+
+  void preflightController.start();
+
+  await app.whenReady();
+  await createStageWindow(deckBundle, resolvedKeybindings);
 }
 
 bootstrap().catch((err) => {

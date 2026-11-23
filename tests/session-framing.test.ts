@@ -45,6 +45,12 @@ async function startTargetAppServer(): Promise<TargetAppTestServer> {
       return;
     }
 
+    if (req.headers["x-presentor-preflight"] === "1") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+
     pageLoads.push(reqUrl.pathname);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(`<!doctype html>

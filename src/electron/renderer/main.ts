@@ -1,12 +1,19 @@
 import type { GlobalKeyAction, ResolvedKeybindings } from "../../keybindings/keybindings.js";
-import { mountStage } from "../../stage/mount-stage.js";
-import type { LoadedDeckBundle } from "../../stage/types.js";
+import {
+  mountPreflightGateView,
+  type PreflightGateView,
+} from "../../preflight/preflight-gate-view.js";
+import { mountStage, type MountedStageController } from "../../stage/mount-stage.js";
+import type { LoadedDeckBundle, PreflightStateSnapshot } from "../../stage/types.js";
 
 interface PresentorHostBridge {
   getDeck(): Promise<LoadedDeckBundle>;
   getKeybindings?(): Promise<ResolvedKeybindings>;
   notifyDisengageSession?(): void;
   onGlobalAction?(listener: (action: GlobalKeyAction) => void): () => void;
+  getPreflightState(): Promise<PreflightStateSnapshot>;
+  retryPreflight(): Promise<PreflightStateSnapshot>;
+  onPreflightUpdate(listener: (state: PreflightStateSnapshot) => void): () => void;
 }
 
 declare global {
@@ -28,24 +35,76 @@ async function bootStageRenderer(): Promise<void> {
   ]);
   document.title = deck.title ? `${deck.title} — Presentor` : "Presentor";
 
-  const controller = await mountStage(deck, {
-    hostContainer: rootEl,
-    viewport: {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    },
-    keybindings,
-    onDisengageSession: () => {
-      host.notifyDisengageSession?.();
-    },
-  });
+  let stageController: MountedStageController | null = null;
+  let gateView: PreflightGateView | null = null;
+  let mountingStagePromise: Promise<void> | null = null;
+
+  async function unlockAndMountStage(): Promise<void> {
+    if (stageController) {
+      return;
+    }
+    if (!mountingStagePromise) {
+      mountingStagePromise = (async () => {
+        gateView?.destroy();
+        gateView = null;
+        stageController = await mountStage(deck, {
+          hostContainer: rootEl!,
+          viewport: {
+            width: window.innerWidth,
+            height: window.innerHeight,
+          },
+          keybindings,
+          onDisengageSession: () => {
+            host.notifyDisengageSession?.();
+          },
+        });
+      })().finally(() => {
+        mountingStagePromise = null;
+      });
+    }
+    await mountingStagePromise;
+  }
+
+  function handlePreflightSnapshot(state: PreflightStateSnapshot): void {
+    if (state.status === "passed" || state.status === "skipped") {
+      void unlockAndMountStage();
+      return;
+    }
+    if (stageController) {
+      return;
+    }
+    if (!gateView) {
+      gateView = mountPreflightGateView({
+        hostContainer: rootEl!,
+        deckTitle: deck.title,
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+        },
+        initialState: state,
+        onRetry: () => {
+          void host.retryPreflight();
+        },
+      });
+    } else {
+      gateView.update(state);
+    }
+  }
 
   host.onGlobalAction?.((action) => {
-    controller.executeKeyAction(action);
+    stageController?.executeKeyAction(action);
   });
 
+  host.onPreflightUpdate((snapshot) => {
+    handlePreflightSnapshot(snapshot);
+  });
+
+  const initialPreflight = await host.getPreflightState();
+  handlePreflightSnapshot(initialPreflight);
+
   window.addEventListener("resize", () => {
-    controller.resizeViewport(window.innerWidth, window.innerHeight);
+    gateView?.resizeViewport(window.innerWidth, window.innerHeight);
+    stageController?.resizeViewport(window.innerWidth, window.innerHeight);
   });
 }
 
