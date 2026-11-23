@@ -12,6 +12,7 @@ export interface LoadedSceneDefinition {
   id: string;
   title?: string;
   notes?: string;
+  bookmark?: string;
   sourcePath: string;
   html: string;
   styles: string[];
@@ -37,6 +38,18 @@ export interface StageLayoutMetrics {
   offsetY: number;
 }
 
+export interface StepTransitionContext {
+  readonly instant: boolean;
+}
+
+export interface SceneStepDefinition {
+  readonly bookmark?: string;
+  readonly title?: string;
+  readonly notes?: string;
+  enter(context: StepTransitionContext): void;
+  back?(context: StepTransitionContext): void;
+}
+
 export interface SceneHandle {
   readonly id: string;
   readonly index: number;
@@ -44,6 +57,26 @@ export interface SceneHandle {
   readonly element: HTMLElement;
   querySelector<E extends Element = Element>(selector: string): E | null;
   querySelectorAll<E extends Element = Element>(selector: string): NodeListOf<E>;
+  step(definition: SceneStepDefinition): void;
+  bookmark(name: string): void;
+}
+
+export interface StageStepSummary {
+  readonly index: number;
+  readonly sceneId: string;
+  readonly sceneIndex: number;
+  readonly sceneStepIndex: number;
+  readonly bookmark?: string;
+  readonly title?: string;
+  readonly notes?: string;
+}
+
+export interface BookmarkSummary {
+  readonly name: string;
+  readonly stepIndex: number;
+  readonly sceneId: string;
+  readonly sceneIndex: number;
+  readonly sceneStepIndex: number;
 }
 
 export interface MountedSceneSummary {
@@ -52,4 +85,6 @@ export interface MountedSceneSummary {
   readonly title?: string;
   readonly element: HTMLElement;
   readonly active: boolean;
+  readonly stepCount: number;
+  readonly activeStepIndex: number;
 }

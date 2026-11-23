@@ -2,6 +2,7 @@ export interface ParsedRawSceneBlock {
   id?: string;
   title?: string;
   notes?: string;
+  bookmark?: string;
   html: string;
 }
 
@@ -389,11 +390,13 @@ export function splitHtmlIntoSceneBlocks(rawHtml: string): ParsedRawSceneBlock[]
     const id = attrs["data-scene"] || attrs["id"] || undefined;
     const title = attrs["data-title"] || attrs["title"] || undefined;
     const notes = attrs["data-notes"] || undefined;
+    const bookmark = attrs["data-bookmark"] || undefined;
     const combinedHtml = sharedTopAssets ? `${sharedTopAssets}\n${sec.outerHtml}` : sec.outerHtml;
     return {
       id,
       title,
       notes,
+      bookmark,
       html: combinedHtml,
     };
   });

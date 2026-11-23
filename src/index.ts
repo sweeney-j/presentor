@@ -10,13 +10,17 @@ export {
   type MountedStageController,
 } from "./stage/mount-stage.js";
 export type {
+  BookmarkSummary,
   LoadedDeckBundle,
   LoadedSceneDefinition,
   MountedSceneSummary,
   SceneHandle,
   SceneScriptDescriptor,
+  SceneStepDefinition,
   StageDimensions,
   StageLayoutMetrics,
+  StageStepSummary,
+  StepTransitionContext,
 } from "./stage/types.js";
 export {
   loadDeckFromDirectory,
