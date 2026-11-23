@@ -1,3 +1,5 @@
+import type { RawViewportSpec } from "./session-viewport.js";
+
 export interface StageDimensions {
   width: number;
   height: number;
@@ -57,6 +59,26 @@ export interface SceneStepDefinition {
   back?(context: StepTransitionContext): void;
 }
 
+export interface SceneSessionHandle {
+  readonly name: string;
+  navigate(url: string): SceneSessionHandle;
+  setUrl(url: string): SceneSessionHandle;
+  setViewport(viewport: RawViewportSpec): SceneSessionHandle;
+  send(event: string, payload?: unknown): SceneSessionHandle;
+}
+
+export interface SessionBridgeMessage<TPayload = unknown> {
+  readonly event: string;
+  readonly payload: TPayload;
+}
+
+export interface PresentorBridgeEnvelope<TPayload = unknown> {
+  readonly source: "presentor";
+  readonly type: "presentor:message";
+  readonly event: string;
+  readonly payload: TPayload;
+}
+
 export interface SceneHandle {
   readonly id: string;
   readonly index: number;
@@ -66,6 +88,7 @@ export interface SceneHandle {
   querySelectorAll<E extends Element = Element>(selector: string): NodeListOf<E>;
   step(definition: SceneStepDefinition): void;
   bookmark(name: string): void;
+  session(name: string): SceneSessionHandle;
 }
 
 export interface StageStepSummary {
@@ -115,10 +138,13 @@ export interface SessionSlotGeometry {
 export interface MountedSessionSummary {
   readonly name: string;
   readonly initialUrl: string;
+  readonly scriptedUrl: string;
   readonly url: string;
+  readonly drifted: boolean;
   readonly defaultViewport: StageDimensions;
   readonly viewport: StageDimensions;
   readonly visible: boolean;
+  readonly lastBridgeMessage: SessionBridgeMessage | null;
   readonly hostElement: HTMLElement;
   readonly frameElement: HTMLIFrameElement;
   readonly activeSlotElement: HTMLElement | null;

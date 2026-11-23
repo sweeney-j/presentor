@@ -4,13 +4,17 @@ import { measureSessionSlot } from "./session-geometry.js";
 import {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
   parseSessionViewport,
+  type RawViewportSpec,
 } from "./session-viewport.js";
 import type {
   BookmarkSummary,
   LoadedDeckBundle,
   MountedSceneSummary,
   MountedSessionSummary,
+  PresentorBridgeEnvelope,
+  SceneSessionHandle,
   SceneStepDefinition,
+  SessionBridgeMessage,
   SessionSlotGeometry,
   StageDimensions,
   StageLayoutMetrics,
@@ -84,10 +88,30 @@ const BASE_STAGE_CSS = `
   transform-origin: 50% 50%;
 }
 
+.presentor-session-host[data-morph-ready="true"] {
+  transition:
+    left 300ms ease,
+    top 300ms ease,
+    width 300ms ease,
+    height 300ms ease,
+    border-radius 300ms ease,
+    opacity 300ms ease,
+    transform 300ms ease;
+}
+
 .presentor-session-frame {
   position: absolute;
   border: 0;
   transform-origin: 0 0;
+}
+
+.presentor-session-host[data-morph-ready="true"] > .presentor-session-frame {
+  transition:
+    left 300ms ease,
+    top 300ms ease,
+    width 300ms ease,
+    height 300ms ease,
+    transform 300ms ease;
 }
 `;
 
@@ -136,9 +160,33 @@ export function computeStageLayout(
   };
 }
 
+export interface SessionHostAdapter {
+  registerFrame?(sessionName: string, frameElement: HTMLIFrameElement): void;
+  postBridgeMessage?(
+    sessionName: string,
+    frameElement: HTMLIFrameElement,
+    envelope: PresentorBridgeEnvelope,
+  ): boolean;
+  dispatchCustomEvent?(
+    sessionName: string,
+    frameElement: HTMLIFrameElement,
+    event: string,
+    payload: unknown,
+  ): boolean;
+  navigateFrame?(
+    sessionName: string,
+    frameElement: HTMLIFrameElement,
+    url: string,
+  ): boolean;
+  getFrameUrl?(sessionName: string, frameElement: HTMLIFrameElement): string | null;
+  onSessionDidNavigate?(listener: (sessionName: string, url: string) => void): () => void;
+  dispose?(): void;
+}
+
 export interface MountStageOptions {
   hostContainer: HTMLElement;
   viewport: StageDimensions;
+  sessionHostAdapter?: SessionHostAdapter;
 }
 
 export interface MountedStageController {
@@ -150,6 +198,7 @@ export interface MountedStageController {
   readonly scenes: ReadonlyArray<MountedSceneSummary>;
   readonly sessions: ReadonlyArray<MountedSessionSummary>;
   getSession(name: string): MountedSessionSummary | undefined;
+  resetSession(name: string): void;
   syncSessions(): void;
   readonly activeStepIndex: number;
   readonly activeStep: StageStepSummary;
@@ -172,15 +221,38 @@ export interface MountedStageController {
 interface SessionRecord {
   readonly name: string;
   readonly initialUrl: string;
+  scriptedUrl: string;
   url: string;
-  lastScriptedUrl: string;
+  drifted: boolean;
+  pendingNavigationUrl: string | null;
+  readonly pendingBridgeMessages: SessionBridgeMessage[];
   readonly defaultViewport: StageDimensions;
+  stepViewport: StageDimensions | null;
   viewport: StageDimensions;
   visible: boolean;
+  lastBridgeMessage: SessionBridgeMessage | null;
   readonly hostElement: HTMLElement;
   readonly frameElement: HTMLIFrameElement;
   activeSlotElement: HTMLElement | null;
   geometry: SessionSlotGeometry | null;
+}
+
+interface SessionCanonicalSnapshot {
+  readonly scriptedUrl: string;
+  readonly stepViewport: StageDimensions | null;
+  readonly effectiveViewport: StageDimensions;
+}
+
+function normalizeSessionUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return "";
+  }
+  try {
+    return new URL(trimmed).href;
+  } catch {
+    return trimmed;
+  }
 }
 
 export async function mountStage(
@@ -311,6 +383,7 @@ export async function mountStage(
     hostEl.className = "presentor-session-host";
     hostEl.setAttribute("data-presentor-session-host", name);
     hostEl.setAttribute("data-active", "false");
+    hostEl.setAttribute("data-morph-ready", "false");
     hostEl.setAttribute("aria-hidden", "true");
     hostEl.style.visibility = "hidden";
     hostEl.style.opacity = "0";
@@ -318,6 +391,7 @@ export async function mountStage(
 
     const frameEl = doc.createElement("iframe");
     frameEl.className = "presentor-session-frame";
+    frameEl.name = name;
     frameEl.setAttribute("data-presentor-session-frame", name);
     frameEl.style.width = `${defaultViewport.width}px`;
     frameEl.style.height = `${defaultViewport.height}px`;
@@ -331,26 +405,188 @@ export async function mountStage(
     hostEl.appendChild(frameEl);
     sessionLayerEl.appendChild(hostEl);
 
-    if (initialUrl) {
-      frameEl.src = initialUrl;
-    }
-
     const record: SessionRecord = {
       name,
       initialUrl,
+      scriptedUrl: initialUrl,
       url: initialUrl,
-      lastScriptedUrl: initialUrl,
+      drifted: false,
+      pendingNavigationUrl: initialUrl ? normalizeSessionUrl(initialUrl) : null,
+      pendingBridgeMessages: [],
       defaultViewport: { ...defaultViewport },
+      stepViewport: null,
       viewport: { ...defaultViewport },
       visible: false,
+      lastBridgeMessage: null,
       hostElement: hostEl,
       frameElement: frameEl,
       activeSlotElement: null,
       geometry: null,
     };
 
+    frameEl.addEventListener("load", () => {
+      if (!options.sessionHostAdapter?.onSessionDidNavigate) {
+        try {
+          const loadedHref = frameEl.contentWindow?.location?.href;
+          if (loadedHref) {
+            handleObservedSessionUrl(record, loadedHref);
+          }
+        } catch {
+          // Cross-origin frame without host adapter
+        }
+      }
+      record.pendingNavigationUrl = null;
+      flushPendingBridgeMessages(record);
+    });
+
+    frameEl.addEventListener("error", () => {
+      record.pendingNavigationUrl = null;
+      record.pendingBridgeMessages.length = 0;
+    });
+
+    options.sessionHostAdapter?.registerFrame?.(name, frameEl);
+    if (initialUrl) {
+      frameEl.src = initialUrl;
+    }
+
     sessionRecords.set(name, record);
     return record;
+  }
+
+  function flushPendingBridgeMessages(record: SessionRecord): void {
+    if (record.pendingBridgeMessages.length > 0) {
+      const queued = record.pendingBridgeMessages.splice(0);
+      for (const msg of queued) {
+        deliverBridgeMessageNow(record, msg.event, msg.payload);
+      }
+    }
+  }
+
+  function handleObservedSessionUrl(record: SessionRecord, observedUrl: string): void {
+    const trimmed = observedUrl.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (
+      trimmed === "about:blank" &&
+      record.scriptedUrl !== "" &&
+      record.scriptedUrl !== "about:blank"
+    ) {
+      return;
+    }
+
+    const normObserved = normalizeSessionUrl(trimmed);
+    const normScripted = normalizeSessionUrl(record.scriptedUrl);
+
+    if (record.pendingNavigationUrl !== null) {
+      if (normObserved === record.pendingNavigationUrl) {
+        record.pendingNavigationUrl = null;
+        record.url =
+          normObserved === normScripted && record.scriptedUrl
+            ? record.scriptedUrl
+            : trimmed;
+        record.drifted = false;
+        return;
+      }
+    }
+
+    if (normObserved === normScripted) {
+      record.url = record.scriptedUrl || trimmed;
+      record.drifted = false;
+    } else {
+      record.url = trimmed;
+      record.drifted = true;
+    }
+  }
+
+  const unsubscribeSessionNavigation =
+    options.sessionHostAdapter?.onSessionDidNavigate?.((sessionName, url) => {
+      const record = sessionRecords.get(sessionName);
+      if (record) {
+        handleObservedSessionUrl(record, url);
+      }
+    }) ?? null;
+
+  function deliverBridgeMessageNow(
+    record: SessionRecord,
+    event: string,
+    payload: unknown,
+  ): void {
+    const envelope: PresentorBridgeEnvelope = {
+      source: "presentor",
+      type: "presentor:message",
+      event,
+      payload,
+    };
+
+    const contentWin = record.frameElement.contentWindow;
+    const postedByAdapter =
+      options.sessionHostAdapter?.postBridgeMessage?.(
+        record.name,
+        record.frameElement,
+        envelope,
+      ) ?? false;
+    if (!postedByAdapter && contentWin) {
+      contentWin.postMessage(envelope, "*");
+    }
+
+    let customDispatched = false;
+    if (options.sessionHostAdapter?.dispatchCustomEvent) {
+      customDispatched = options.sessionHostAdapter.dispatchCustomEvent(
+        record.name,
+        record.frameElement,
+        event,
+        payload,
+      );
+    }
+
+    if (!customDispatched && contentWin) {
+      try {
+        const CustomEventCtor =
+          (contentWin as Window & typeof globalThis).CustomEvent ??
+          win?.CustomEvent ??
+          CustomEvent;
+        contentWin.dispatchEvent(
+          new CustomEventCtor("presentor:message", {
+            detail: { event, payload },
+          }),
+        );
+      } catch {
+        // Cross-origin frame without host adapter; postMessage envelope was still delivered.
+      }
+    }
+  }
+
+  function forceNavigateSessionFrame(record: SessionRecord, targetUrl: string): void {
+    const trimmed = targetUrl.trim();
+    if (!trimmed) {
+      return;
+    }
+    record.url = trimmed;
+    record.pendingBridgeMessages.length = 0;
+    record.pendingNavigationUrl = normalizeSessionUrl(trimmed);
+    const handledByAdapter =
+      options.sessionHostAdapter?.navigateFrame?.(
+        record.name,
+        record.frameElement,
+        trimmed,
+      ) ?? false;
+    if (!handledByAdapter) {
+      record.frameElement.src = trimmed;
+    }
+    options.sessionHostAdapter?.registerFrame?.(record.name, record.frameElement);
+  }
+
+  function navigateSessionFrame(record: SessionRecord, targetUrl: string): void {
+    const trimmed = targetUrl.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (normalizeSessionUrl(record.url) === normalizeSessionUrl(trimmed)) {
+      record.url = trimmed;
+      return;
+    }
+    forceNavigateSessionFrame(record, trimmed);
   }
 
   function syncSessions(): void {
@@ -380,6 +616,7 @@ export async function mountStage(
         record.activeSlotElement = null;
         record.geometry = null;
         record.hostElement.setAttribute("data-active", "false");
+        record.hostElement.setAttribute("data-morph-ready", "false");
         record.hostElement.setAttribute("aria-hidden", "true");
         record.hostElement.style.visibility = "hidden";
         record.hostElement.style.opacity = "0";
@@ -387,18 +624,15 @@ export async function mountStage(
         continue;
       }
 
-      const slotSrc = slotEl.getAttribute("src")?.trim();
-      if (slotSrc && slotSrc !== record.lastScriptedUrl) {
-        record.lastScriptedUrl = slotSrc;
-        record.url = slotSrc;
-        record.frameElement.src = slotSrc;
-      }
-
+      const wasVisible = record.visible;
       const slotViewportAttr = slotEl.getAttribute("viewport");
-      record.viewport =
-        slotViewportAttr !== null && slotViewportAttr.trim().length > 0
-          ? parseSessionViewport(slotViewportAttr, record.defaultViewport)
-          : { ...record.defaultViewport };
+      if (record.stepViewport) {
+        record.viewport = { ...record.stepViewport };
+      } else if (slotViewportAttr !== null && slotViewportAttr.trim().length > 0) {
+        record.viewport = parseSessionViewport(slotViewportAttr, record.defaultViewport);
+      } else {
+        record.viewport = { ...record.defaultViewport };
+      }
 
       const { geometry, effectivelyHidden } = measureSessionSlot(
         slotEl,
@@ -411,6 +645,12 @@ export async function mountStage(
       record.visible = !effectivelyHidden;
       record.activeSlotElement = slotEl;
       record.geometry = geometry;
+
+      if (effectivelyHidden) {
+        record.hostElement.setAttribute("data-morph-ready", "false");
+      } else if (!wasVisible) {
+        record.hostElement.setAttribute("data-morph-ready", "false");
+      }
 
       record.hostElement.setAttribute("data-active", effectivelyHidden ? "false" : "true");
       record.hostElement.setAttribute("aria-hidden", effectivelyHidden ? "true" : "false");
@@ -435,6 +675,13 @@ export async function mountStage(
       record.frameElement.setAttribute("data-viewport-width", String(geometry.viewportWidth));
       record.frameElement.setAttribute("data-viewport-height", String(geometry.viewportHeight));
       record.frameElement.setAttribute("data-viewport-scale", String(geometry.scale));
+
+      if (!effectivelyHidden) {
+        if (!wasVisible) {
+          void record.hostElement.offsetHeight;
+        }
+        record.hostElement.setAttribute("data-morph-ready", "true");
+      }
     }
   }
 
@@ -505,6 +752,87 @@ export async function mountStage(
     );
   }
 
+  let activeHookDirection: "enter" | "back" | null = null;
+  const backExplicitlyNavigated = new Set<string>();
+  const backExplicitlySetViewport = new Set<string>();
+
+  function resolveSessionHandle(name: string): SceneSessionHandle {
+    const record = sessionRecords.get(name);
+    if (!record) {
+      throw new Error(`Unknown Session "${name}".`);
+    }
+
+    const sessionHandle: SceneSessionHandle = {
+      name: record.name,
+      navigate(url: string): SceneSessionHandle {
+        const trimmed = url.trim();
+        if (activeHookDirection === "back") {
+          backExplicitlyNavigated.add(record.name);
+          record.scriptedUrl = trimmed;
+          if (!record.drifted) {
+            navigateSessionFrame(record, trimmed);
+          }
+        } else {
+          record.scriptedUrl = trimmed;
+          record.drifted = false;
+          navigateSessionFrame(record, trimmed);
+        }
+        return sessionHandle;
+      },
+      setUrl(url: string): SceneSessionHandle {
+        return sessionHandle.navigate(url);
+      },
+      setViewport(viewport: RawViewportSpec): SceneSessionHandle {
+        const parsed = parseSessionViewport(viewport, record.defaultViewport);
+        if (activeHookDirection === "back") {
+          backExplicitlySetViewport.add(record.name);
+        }
+        record.stepViewport = { ...parsed };
+        record.viewport = { ...parsed };
+        syncSessions();
+        return sessionHandle;
+      },
+      send(event: string, payload?: unknown): SceneSessionHandle {
+        record.lastBridgeMessage = { event, payload };
+        if (record.pendingNavigationUrl !== null) {
+          record.pendingBridgeMessages.push({ event, payload });
+        } else {
+          deliverBridgeMessageNow(record, event, payload);
+        }
+        return sessionHandle;
+      },
+    };
+
+    return sessionHandle;
+  }
+
+  function applySceneEntrySlotOverrides(sceneEl: HTMLElement): void {
+    const slots = sceneEl.querySelectorAll<HTMLElement>("presentor-session");
+    for (const slotEl of slots) {
+      const name = resolveSlotSessionName(slotEl);
+      const record = sessionRecords.get(name);
+      if (!record) {
+        continue;
+      }
+      const slotSrc = slotEl.getAttribute("src")?.trim();
+      if (
+        slotSrc &&
+        normalizeSessionUrl(slotSrc) !== normalizeSessionUrl(record.scriptedUrl)
+      ) {
+        record.scriptedUrl = slotSrc;
+        record.drifted = false;
+        navigateSessionFrame(record, slotSrc);
+      }
+      const slotVpAttr = slotEl.getAttribute("viewport");
+      if (slotVpAttr !== null && slotVpAttr.trim().length > 0) {
+        record.stepViewport = null;
+      }
+    }
+  }
+
+  if (sceneElements[0]) {
+    applySceneEntrySlotOverrides(sceneElements[0]);
+  }
   syncSessions();
 
   for (let index = 0; index < deck.scenes.length; index++) {
@@ -520,6 +848,7 @@ export async function mountStage(
             perSceneEntryBookmarks[index] = name;
           }
         },
+        onResolveSession: resolveSessionHandle,
       });
       for (const script of sceneDef.scripts) {
         await executeSceneScript(script, handle);
@@ -629,28 +958,67 @@ export async function mountStage(
     }
   }
 
+  const beatCanonicalSnapshots = new Map<number, Map<string, SessionCanonicalSnapshot>>();
+
+  function captureCanonicalSnapshot(): Map<string, SessionCanonicalSnapshot> {
+    const snap = new Map<string, SessionCanonicalSnapshot>();
+    for (const [name, record] of sessionRecords.entries()) {
+      snap.set(name, {
+        scriptedUrl: record.scriptedUrl,
+        stepViewport: record.stepViewport ? { ...record.stepViewport } : null,
+        effectiveViewport: { ...record.viewport },
+      });
+    }
+    return snap;
+  }
+
+  beatCanonicalSnapshots.set(0, captureCanonicalSnapshot());
+
   function runBeatEnter(targetBeatIndex: number, instant: boolean): void {
     const beat = timeline[targetBeatIndex]!;
-    if (beat.sceneIndex !== activeIndex) {
+    const enteringNewScene = beat.sceneIndex !== activeIndex;
+    if (enteringNewScene) {
       activeIndex = beat.sceneIndex;
+      const enteredSceneEl = sceneElements[beat.sceneIndex];
+      if (enteredSceneEl) {
+        applySceneEntrySlotOverrides(enteredSceneEl);
+      }
     }
     perSceneActiveStepIndex[beat.sceneIndex] = beat.sceneStepIndex;
     currentStepIndex = targetBeatIndex;
     stageEl.setAttribute("data-step-index", String(currentStepIndex));
     syncSceneAttributes();
 
+    if (enteringNewScene) {
+      syncSessions();
+    }
+
     if (beat.definition?.enter) {
-      beat.definition.enter({ instant });
+      activeHookDirection = "enter";
+      try {
+        beat.definition.enter({ instant });
+      } finally {
+        activeHookDirection = null;
+      }
     }
     syncSessions();
+    beatCanonicalSnapshots.set(targetBeatIndex, captureCanonicalSnapshot());
   }
 
   function runBeatBack(leavingBeatIndex: number, instant: boolean): void {
     const leavingBeat = timeline[leavingBeatIndex]!;
     const prevBeat = timeline[leavingBeatIndex - 1]!;
 
+    backExplicitlyNavigated.clear();
+    backExplicitlySetViewport.clear();
+
     if (leavingBeat.definition?.back) {
-      leavingBeat.definition.back({ instant });
+      activeHookDirection = "back";
+      try {
+        leavingBeat.definition.back({ instant });
+      } finally {
+        activeHookDirection = null;
+      }
     }
 
     if (leavingBeat.sceneIndex === prevBeat.sceneIndex) {
@@ -659,6 +1027,23 @@ export async function mountStage(
       perSceneActiveStepIndex[leavingBeat.sceneIndex] = 0;
       activeIndex = prevBeat.sceneIndex;
       perSceneActiveStepIndex[prevBeat.sceneIndex] = prevBeat.sceneStepIndex;
+    }
+
+    const prevSnapMap = beatCanonicalSnapshots.get(prevBeat.index);
+    if (prevSnapMap) {
+      for (const [name, record] of sessionRecords.entries()) {
+        const prevSnap = prevSnapMap.get(name);
+        if (!prevSnap) {
+          continue;
+        }
+        if (!backExplicitlyNavigated.has(name)) {
+          record.scriptedUrl = prevSnap.scriptedUrl;
+        }
+        if (!backExplicitlySetViewport.has(name)) {
+          record.stepViewport = prevSnap.stepViewport ? { ...prevSnap.stepViewport } : null;
+          record.viewport = { ...prevSnap.effectiveViewport };
+        }
+      }
     }
 
     currentStepIndex = prevBeat.index;
@@ -711,6 +1096,37 @@ export async function mountStage(
     }
 
     return true;
+  }
+
+  function resetSession(name: string): void {
+    const record = sessionRecords.get(name);
+    if (!record) {
+      throw new Error(`Unknown Session "${name}".`);
+    }
+
+    const snap = beatCanonicalSnapshots.get(currentStepIndex)?.get(name);
+    const canonicalUrl = snap ? snap.scriptedUrl : record.initialUrl;
+    const canonicalStepVp = snap?.stepViewport ? { ...snap.stepViewport } : null;
+    const canonicalEffectiveVp = snap
+      ? { ...snap.effectiveViewport }
+      : { ...record.defaultViewport };
+
+    const shouldReloadUrl =
+      record.drifted ||
+      normalizeSessionUrl(record.url) !== normalizeSessionUrl(canonicalUrl);
+
+    record.scriptedUrl = canonicalUrl;
+    record.drifted = false;
+    record.stepViewport = canonicalStepVp;
+    record.viewport = canonicalEffectiveVp;
+
+    if (canonicalUrl && shouldReloadUrl) {
+      forceNavigateSessionFrame(record, canonicalUrl);
+    } else {
+      record.url = canonicalUrl;
+    }
+
+    syncSessions();
   }
 
   function stepForward(): boolean {
@@ -878,10 +1294,15 @@ export async function mountStage(
     return {
       name: record.name,
       initialUrl: record.initialUrl,
+      scriptedUrl: record.scriptedUrl,
       url: record.url,
+      drifted: record.drifted,
       defaultViewport: { ...record.defaultViewport },
       viewport: { ...record.viewport },
       visible: record.visible,
+      lastBridgeMessage: record.lastBridgeMessage
+        ? { ...record.lastBridgeMessage }
+        : null,
       hostElement: record.hostElement,
       frameElement: record.frameElement,
       activeSlotElement: record.activeSlotElement,
@@ -934,6 +1355,7 @@ export async function mountStage(
       const record = sessionRecords.get(name);
       return record ? toMountedSessionSummary(record) : undefined;
     },
+    resetSession,
     syncSessions,
     get activeStepIndex() {
       return currentStepIndex;
@@ -974,6 +1396,8 @@ export async function mountStage(
       cancelPendingUnsuppress();
       slotResizeObserver?.disconnect();
       sceneMutationObserver?.disconnect();
+      unsubscribeSessionNavigation?.();
+      options.sessionHostAdapter?.dispose?.();
       win?.removeEventListener("keydown", onKeyDown);
       viewportEl.remove();
     },

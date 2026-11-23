@@ -8,6 +8,7 @@ export {
   mountStage,
   type MountStageOptions,
   type MountedStageController,
+  type SessionHostAdapter,
 } from "./stage/mount-stage.js";
 export {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
@@ -23,9 +24,12 @@ export type {
   LoadedSceneDefinition,
   MountedSceneSummary,
   MountedSessionSummary,
+  PresentorBridgeEnvelope,
   SceneHandle,
   SceneScriptDescriptor,
+  SceneSessionHandle,
   SceneStepDefinition,
+  SessionBridgeMessage,
   SessionDefinition,
   SessionSlotGeometry,
   StageDimensions,
