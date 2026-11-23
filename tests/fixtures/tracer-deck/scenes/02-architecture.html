@@ -1,0 +1,21 @@
+<style>
+  @keyframes reveal {
+    from { transform: translateY(16px); }
+    to { transform: translateY(0); }
+  }
+  .headline {
+    color: rgb(56, 189, 248);
+    animation-name: reveal;
+  }
+</style>
+
+<div class="scene-body">
+  <h1 class="headline">Continuous Stage DOM</h1>
+</div>
+
+<script type="module">
+  const badge = "scene-two";
+  export default function (scene) {
+    scene.root.dataset.initializedBy = badge;
+  }
+</script>

@@ -1,0 +1,8 @@
+{
+  "title": "Presentor Tracer Deck",
+  "scenes": [
+    "scenes/01-opening.html",
+    "scenes/02-architecture.html",
+    "scenes/03-closing.html"
+  ]
+}
