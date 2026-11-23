@@ -67,12 +67,14 @@ export interface PresentorRuntimeOptions {
   keybindingsPath?: string;
   keybindings?: RawKeybindingsConfig;
   mode?: LaunchMode;
+  windowed?: boolean;
   skipPreflight?: boolean;
   awaitPreflight?: boolean;
   preflightTimeoutMs?: number;
   preflightIntervalMs?: number;
   onPreflightUpdate?: (state: PreflightStateSnapshot) => void;
   onDevError?: (error: DevAuthoringError | null) => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
 }
 
 export interface DeckSummary {
@@ -288,6 +290,9 @@ export class PresentorRuntime {
   private ownedPresenterContainer: HTMLElement | null = null;
   private mountedPresenterView: MountedPresenterView | null = null;
   private isPresenterViewOpen = false;
+  private readonly isWindowedLaunch: boolean;
+  private isFullscreen = false;
+  private autoEnteredFullscreenOnUnlock = false;
   private closed = false;
 
   private constructor(
@@ -313,6 +318,7 @@ export class PresentorRuntime {
     this.resolvedKeybindings = resolvedKeybindings;
     this.runtimeOptions = options;
     this.customPresenterContainer = options.presenterContainer;
+    this.isWindowedLaunch = Boolean(options.windowed);
 
     this.preflightController = createPreflightController(deckBundle, {
       skip: skipPreflight,
@@ -452,6 +458,19 @@ export class PresentorRuntime {
         this.gateView?.destroy();
         this.gateView = null;
         if (!this.closed) {
+          let enteredFullscreenOnUnlock = false;
+          if (
+            !this.autoEnteredFullscreenOnUnlock &&
+            this.launchMode === "present" &&
+            !this.isWindowedLaunch
+          ) {
+            this.autoEnteredFullscreenOnUnlock = true;
+            if (!this.isFullscreen) {
+              this.isFullscreen = true;
+              enteredFullscreenOnUnlock = true;
+            }
+          }
+
           const hostWindow =
             (this.hostContainer.ownerDocument.defaultView as
               | (Window & typeof globalThis)
@@ -467,6 +486,7 @@ export class PresentorRuntime {
             keybindings: this.resolvedKeybindings,
             sessionHostAdapter,
             presenterViewOpen: this.isPresenterViewOpen,
+            fullscreen: this.isFullscreen,
             onRunPreflight:
               this.launchMode === "dev"
                 ? () => this.runPreflight()
@@ -474,6 +494,8 @@ export class PresentorRuntime {
             onTogglePresenterView: () => {
               this.togglePresenterView();
             },
+            onToggleFullscreen: () => this.applyFullscreen(!this.isFullscreen),
+            onSetFullscreen: (fullscreen) => this.applyFullscreen(fullscreen),
             onUpdateKeybinding: async (update) => {
               await this.updateKeybinding(update);
             },
@@ -494,6 +516,9 @@ export class PresentorRuntime {
           }
           if (this.isPresenterViewOpen) {
             this.ensurePresenterViewMounted();
+          }
+          if (enteredFullscreenOnUnlock) {
+            this.runtimeOptions.onFullscreenChange?.(true);
           }
         }
       })().finally(() => {
@@ -643,6 +668,47 @@ export class PresentorRuntime {
 
   get presenterView(): MountedPresenterView | null {
     return this.mountedPresenterView;
+  }
+
+  get windowed(): boolean {
+    return this.isWindowedLaunch;
+  }
+
+  get fullscreen(): boolean {
+    return this.isFullscreen;
+  }
+
+  private applyFullscreen(target: boolean): boolean {
+    if (this.closed || !this.stageController) {
+      return false;
+    }
+    const next = Boolean(target);
+    const changed = this.isFullscreen !== next;
+    this.isFullscreen = next;
+    this.stageController.syncFullscreenState(next);
+    if (changed) {
+      this.runtimeOptions.onFullscreenChange?.(next);
+    }
+    return this.isFullscreen;
+  }
+
+  setFullscreen(fullscreen: boolean): boolean {
+    return this.applyFullscreen(fullscreen);
+  }
+
+  enterFullscreen(): boolean {
+    return this.applyFullscreen(true);
+  }
+
+  exitFullscreen(): boolean {
+    return this.applyFullscreen(false);
+  }
+
+  toggleFullscreen(): boolean {
+    if (!this.stageController) {
+      return false;
+    }
+    return this.applyFullscreen(!this.isFullscreen);
   }
 
   private syncPresenterViewState(): void {

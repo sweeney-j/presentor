@@ -9,7 +9,8 @@ export type StageKeyAction =
   | "stepBack"
   | "undo"
   | "nextBookmark"
-  | "prevBookmark";
+  | "prevBookmark"
+  | "toggleFullscreen";
 
 export type KeybindingAction = GlobalKeyAction | StageKeyAction;
 
@@ -54,6 +55,7 @@ export const STAGE_KEY_ACTIONS: readonly StageKeyAction[] = [
   "undo",
   "nextBookmark",
   "prevBookmark",
+  "toggleFullscreen",
 ];
 
 export function isGlobalKeyAction(action: KeybindingAction): action is GlobalKeyAction {
@@ -310,6 +312,7 @@ export const DEFAULT_KEYBINDINGS: ResolvedKeybindings = {
     undo: ["Z"],
     nextBookmark: ["Shift+ArrowRight"],
     prevBookmark: ["Shift+ArrowLeft"],
+    toggleFullscreen: ["F"],
   },
 };
 
@@ -344,6 +347,7 @@ export function resolveKeybindings(
     undo: [...DEFAULT_KEYBINDINGS.stage.undo],
     nextBookmark: [...DEFAULT_KEYBINDINGS.stage.nextBookmark],
     prevBookmark: [...DEFAULT_KEYBINDINGS.stage.prevBookmark],
+    toggleFullscreen: [...DEFAULT_KEYBINDINGS.stage.toggleFullscreen],
   };
 
   const unbindChordEverywhere = (chord: string): void => {
@@ -398,6 +402,7 @@ export function resolveKeybindings(
       undo: [...stageMap.undo],
       nextBookmark: [...stageMap.nextBookmark],
       prevBookmark: [...stageMap.prevBookmark],
+      toggleFullscreen: [...stageMap.toggleFullscreen],
     },
   };
 }

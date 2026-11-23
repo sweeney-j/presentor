@@ -44,17 +44,26 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
       const page = await electronApp.firstWindow();
       await page.waitForSelector("[data-presentor-stage]");
 
-      // Verify chromeless window configuration: outer bounds equal content bounds (zero OS frame/titlebar)
-      const frameDelta = await electronApp.evaluate(({ BrowserWindow }) => {
+      // Verify chromeless window configuration and automatic fullscreen entry in present mode
+      const initialWindowState = await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
         const outer = win.getBounds();
         const content = win.getContentBounds();
         return {
+          isFullScreen: win.isFullScreen(),
           widthChrome: outer.width - content.width,
           heightChrome: outer.height - content.height,
         };
       });
-      expect(frameDelta).toEqual({ widthChrome: 0, heightChrome: 0 });
+      expect(initialWindowState).toEqual({
+        isFullScreen: true,
+        widthChrome: 0,
+        heightChrome: 0,
+      });
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "true",
+      );
 
       // Verify Stage mounted both Scenes at 1920x1080 logical resolution with Scene 0 active
       const initialState = await page.evaluate(() => {
@@ -82,6 +91,20 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         scene2Color: "rgb(80, 180, 255)",
       });
 
+      // Exit fullscreen via default Stage-tier "f" shortcut before resizing windowed content bounds
+      await page.keyboard.press("f");
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+          ),
+        )
+        .toBe(false);
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "false",
+      );
+
       // Resize window content size to 960x600 and verify uniform 0.5 scale + 30px vertical letterbox
       await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
@@ -101,6 +124,26 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         })
         .toEqual({ scale: 0.5, offsetX: 0, offsetY: 30 });
 
+      // Re-enter fullscreen via Cmd+K Command Palette ("Enter Full Screen")
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]!;
+        win.webContents.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: ["meta"] });
+        win.webContents.sendInputEvent({ type: "keyUp", keyCode: "k", modifiers: ["meta"] });
+      });
+      await page.waitForSelector("[data-presentor-palette]");
+      await page.locator('[data-palette-item][data-command-kind="fullscreen"]').click();
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+          ),
+        )
+        .toBe(true);
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "true",
+      );
+
       // Press ArrowRight and verify Scene 2 activates without reloading the document
       await page.keyboard.press("ArrowRight");
       const afterForward = await page.evaluate(() => {
@@ -117,6 +160,25 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
       });
     } finally {
       await electronApp.close();
+    }
+
+    // Verify `--windowed` opts out of automatic fullscreen on launch in present mode
+    const windowedApp = await electron.launch({
+      args: [path.join(rootDir, "dist/electron/main.js"), "--windowed", "--deck", deckDir],
+    });
+    try {
+      const windowedPage = await windowedApp.firstWindow();
+      await windowedPage.waitForSelector("[data-presentor-stage]");
+      const isWindowedFs = await windowedApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+      );
+      expect(isWindowedFs).toBe(false);
+      await expect(windowedPage.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "false",
+      );
+    } finally {
+      await windowedApp.close();
     }
   } finally {
     await fs.rm(deckDir, { recursive: true, force: true });

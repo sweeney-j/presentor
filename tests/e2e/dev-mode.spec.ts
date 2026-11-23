@@ -82,12 +82,39 @@ test("Electron `dev` mode skips Preflight on startup, hot-reloads Scenes in plac
     try {
       const page = await electronApp.firstWindow();
 
-      // Preflight script exits 1, yet `dev` mode bypasses Preflight and unlocks the Stage immediately
+      // Preflight script exits 1, yet `dev` mode bypasses Preflight, unlocks the Stage immediately, and stays windowed
       await page.waitForSelector("[data-presentor-stage]");
+      expect(
+        await electronApp.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+        ),
+      ).toBe(false);
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "false",
+      );
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText("Authoring Draft v1");
       await expect
         .poll(() => pageLoads.length)
         .toBe(1);
+
+      // Manual fullscreen preview toggle works in dev mode and exits back to windowed cleanly
+      await page.keyboard.press("f");
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+          ),
+        )
+        .toBe(true);
+      await page.keyboard.press("f");
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+          ),
+        )
+        .toBe(false);
 
       // Advance to Step 1
       await page.keyboard.press("ArrowRight");

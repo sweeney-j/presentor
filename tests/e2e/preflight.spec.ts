@@ -115,9 +115,14 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
     try {
       const page = await electronApp.firstWindow();
 
-      // Stage must stay locked while Preflight failed, surfacing stderr logs and Retry button
+      // Stage must stay locked AND windowed while Preflight failed, surfacing stderr logs and Retry button
       await page.waitForSelector('[data-presentor-preflight-gate][data-preflight-status="failed"]');
       expect(await page.locator("[data-presentor-stage]").count()).toBe(0);
+      expect(
+        await electronApp.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+        ),
+      ).toBe(false);
       await expect(page.locator("[data-presentor-preflight-logs]")).toContainText(
         "PreflightBlocked: seed flag missing",
       );
@@ -126,9 +131,18 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
       await fs.writeFile(path.join(deckDir, "ready.flag"), "ok", "utf8");
       await page.click("[data-presentor-preflight-retry]");
 
-      // Stage unlocks once script exits 0, service boots, and Session HTTP readiness passes
+      // Stage unlocks once script exits 0, service boots, and Session HTTP readiness passes, and automatically enters fullscreen
       await page.waitForSelector("[data-presentor-stage]");
       expect(await page.locator("[data-presentor-preflight-gate]").count()).toBe(0);
+      expect(
+        await electronApp.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+        ),
+      ).toBe(true);
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "true",
+      );
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText(
         "Unlocked Electron Stage",
       );

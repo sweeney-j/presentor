@@ -27,6 +27,7 @@ function subscribeIpc<T>(channel: string, listener: (payload: T) => void): () =>
 
 contextBridge.exposeInMainWorld("presentorHost", {
   getMode: (): Promise<LaunchMode> => ipcRenderer.invoke("presentor:get-launch-mode"),
+  getWindowed: (): Promise<boolean> => ipcRenderer.invoke("presentor:get-windowed"),
   getDeck: (): Promise<LoadedDeckBundle> => ipcRenderer.invoke("presentor:get-deck"),
   getKeybindings: (): Promise<ResolvedKeybindings> =>
     ipcRenderer.invoke("presentor:get-keybindings"),
@@ -74,6 +75,12 @@ contextBridge.exposeInMainWorld("presentorHost", {
       url: string;
     }) => void,
   ): (() => void) => subscribeIpc("presentor:session-did-fail-load", listener),
+  getFullscreen: (): Promise<boolean> => ipcRenderer.invoke("presentor:get-fullscreen"),
+  setFullscreen: (fullscreen: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("presentor:set-fullscreen", fullscreen),
+  toggleFullscreen: (): Promise<boolean> => ipcRenderer.invoke("presentor:toggle-fullscreen"),
+  onFullscreenChanged: (listener: (fullscreen: boolean) => void): (() => void) =>
+    subscribeIpc("presentor:fullscreen-changed", listener),
   togglePresenterView: (): Promise<boolean> =>
     ipcRenderer.invoke("presentor:toggle-presenter-view"),
   setPresenterViewOpen: (open: boolean): Promise<boolean> =>

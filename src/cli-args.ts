@@ -11,6 +11,7 @@ export interface ParsedCliInvocation {
   deckDir: string;
   keybindingsPath?: string;
   runPreflight?: boolean;
+  windowed?: boolean;
 }
 
 export interface OptionalDeckCliInvocation {
@@ -18,6 +19,7 @@ export interface OptionalDeckCliInvocation {
   deckDir?: string;
   keybindingsPath?: string;
   runPreflight?: boolean;
+  windowed?: boolean;
 }
 
 export function parseCliArgs(
@@ -39,6 +41,7 @@ export function parseCliArgs(
   let deckArg: string | undefined;
   let keybindingsArg: string | undefined;
   let runPreflight = false;
+  let windowed = false;
   let allowEmptyFlag = Boolean(options.allowMissingDeckDir);
 
   for (let i = 0; i < argv.length; i++) {
@@ -80,6 +83,10 @@ export function parseCliArgs(
       runPreflight = true;
       continue;
     }
+    if (token === "--windowed" || token === "--no-fullscreen") {
+      windowed = true;
+      continue;
+    }
     if (token === "--allow-empty") {
       allowEmptyFlag = true;
       continue;
@@ -109,6 +116,7 @@ export function parseCliArgs(
         mode,
         ...(keybindingsArg ? { keybindingsPath: path.resolve(cwd, keybindingsArg) } : {}),
         ...(runPreflight ? { runPreflight: true } : {}),
+        ...(windowed ? { windowed: true } : {}),
       };
     }
     throw new Error("Usage: presentor [dev] <deck-dir>");
@@ -119,5 +127,6 @@ export function parseCliArgs(
     deckDir: path.resolve(cwd, deckArg),
     ...(keybindingsArg ? { keybindingsPath: path.resolve(cwd, keybindingsArg) } : {}),
     ...(runPreflight ? { runPreflight: true } : {}),
+    ...(windowed ? { windowed: true } : {}),
   };
 }

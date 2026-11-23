@@ -295,10 +295,13 @@ export interface MountStageOptions {
   keybindings?: ResolvedKeybindings;
   sessionHostAdapter?: SessionHostAdapter;
   presenterViewOpen?: boolean;
+  fullscreen?: boolean;
   onDisengageSession?: () => void;
   onFocusHostSurface?: () => void;
   onRunPreflight?: () => void | Promise<unknown>;
   onTogglePresenterView?: () => void;
+  onToggleFullscreen?: () => void | boolean | Promise<boolean>;
+  onSetFullscreen?: (fullscreen: boolean) => void | boolean | Promise<boolean>;
   onUpdateKeybinding?: (update: KeybindingUpdate) => void | Promise<void>;
   onResetKeybindings?: () => void | Promise<void>;
   onStateChange?: () => void;
@@ -313,8 +316,14 @@ export interface MountedStageController {
   readonly keybindings: ResolvedKeybindings;
   readonly paletteOpen: boolean;
   readonly presenterViewOpen: boolean;
+  readonly fullscreen: boolean;
   setKeybindings(next: ResolvedKeybindings): void;
   setPresenterViewOpen(open: boolean): void;
+  syncFullscreenState(fullscreen: boolean): void;
+  setFullscreen(fullscreen: boolean): boolean;
+  enterFullscreen(): boolean;
+  exitFullscreen(): boolean;
+  toggleFullscreen(): boolean;
   readonly activeSceneIndex: number;
   readonly activeScene: MountedSceneSummary;
   readonly scenes: ReadonlyArray<MountedSceneSummary>;
@@ -707,6 +716,7 @@ export async function mountStage(
   let focusState: FocusState = { owner: "stage", sessionName: null };
   let paletteOpen = false;
   let presenterViewOpen = Boolean(options.presenterViewOpen);
+  let isFullscreen = Boolean(options.fullscreen);
   let mountedPalette: MountedCommandPalette | null = null;
   let mountPaletteImpl: ((initialMode?: PaletteViewMode) => void) | null = null;
 
@@ -721,6 +731,12 @@ export async function mountStage(
     const val = paletteOpen ? "true" : "false";
     stageEl.setAttribute("data-palette-open", val);
     viewportEl.setAttribute("data-palette-open", val);
+  }
+
+  function syncFullscreenAttributes(): void {
+    const val = isFullscreen ? "true" : "false";
+    stageEl.setAttribute("data-fullscreen", val);
+    viewportEl.setAttribute("data-fullscreen", val);
   }
 
   function openPalette(initialMode: PaletteViewMode = "commands"): void {
@@ -779,6 +795,64 @@ export async function mountStage(
     }
     presenterViewOpen = open;
     notifyStateChanged();
+  }
+
+  function syncFullscreenState(fullscreen: boolean): void {
+    const next = Boolean(fullscreen);
+    if (isFullscreen === next) {
+      syncFullscreenAttributes();
+      return;
+    }
+    isFullscreen = next;
+    syncFullscreenAttributes();
+    notifyStateChanged();
+  }
+
+  function setFullscreen(fullscreen: boolean): boolean {
+    const target = Boolean(fullscreen);
+    if (options.onSetFullscreen) {
+      const res = options.onSetFullscreen(target);
+      if (typeof res === "boolean") {
+        syncFullscreenState(res);
+        return res;
+      }
+      syncFullscreenState(target);
+      void Promise.resolve(res).then((resolved) => {
+        if (typeof resolved === "boolean") {
+          syncFullscreenState(resolved);
+        }
+      });
+      return isFullscreen;
+    }
+    syncFullscreenState(target);
+    return isFullscreen;
+  }
+
+  function enterFullscreen(): boolean {
+    return setFullscreen(true);
+  }
+
+  function exitFullscreen(): boolean {
+    return setFullscreen(false);
+  }
+
+  function toggleFullscreen(): boolean {
+    const next = !isFullscreen;
+    if (options.onToggleFullscreen) {
+      const res = options.onToggleFullscreen();
+      if (typeof res === "boolean") {
+        syncFullscreenState(res);
+        return res;
+      }
+      syncFullscreenState(next);
+      void Promise.resolve(res).then((resolved) => {
+        if (typeof resolved === "boolean") {
+          syncFullscreenState(resolved);
+        }
+      });
+      return isFullscreen;
+    }
+    return setFullscreen(next);
   }
 
   function syncFocusAttributes(): void {
@@ -1526,6 +1600,7 @@ export async function mountStage(
   syncSessions();
   syncFocusAttributes();
   syncPaletteAttributes();
+  syncFullscreenAttributes();
   isBooting = false;
 
   function onViewportOutsideInteract(event: Event): void {
@@ -2205,6 +2280,9 @@ export async function mountStage(
         return nextBookmark();
       case "prevBookmark":
         return prevBookmark();
+      case "toggleFullscreen":
+        toggleFullscreen();
+        return true;
     }
   }
 
@@ -2591,6 +2669,7 @@ export async function mountStage(
                 : { owner: "stage", sessionName: null },
             keybindings: resolvedKeybindings,
             presenterViewOpen,
+            fullscreen: isFullscreen,
             devMode: Boolean(options.devMode),
           };
         },
@@ -2616,6 +2695,9 @@ export async function mountStage(
           } else {
             setPresenterViewOpen(!presenterViewOpen);
           }
+        },
+        onToggleFullscreen() {
+          toggleFullscreen();
         },
         async onUpdateKeybinding(update) {
           if (options.onUpdateKeybinding) {
@@ -2680,8 +2762,16 @@ export async function mountStage(
     get presenterViewOpen(): boolean {
       return presenterViewOpen;
     },
+    get fullscreen(): boolean {
+      return isFullscreen;
+    },
     setKeybindings,
     setPresenterViewOpen,
+    syncFullscreenState,
+    setFullscreen,
+    enterFullscreen,
+    exitFullscreen,
+    toggleFullscreen,
     get activeSceneIndex() {
       return activeIndex;
     },

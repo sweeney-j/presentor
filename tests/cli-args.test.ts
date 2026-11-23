@@ -45,6 +45,21 @@ describe("presentor CLI argument resolution", () => {
     });
   });
 
+  it("supports `--windowed` and `--no-fullscreen` flags to opt out of automatic fullscreen in present mode", () => {
+    expect(parseCliArgs(["--windowed", "./demos/keynote"], "/workspace")).toEqual({
+      mode: "present",
+      deckDir: path.resolve("/workspace", "./demos/keynote"),
+      windowed: true,
+    });
+    expect(
+      parseCliArgs(["dist/electron/main.js", "--deck", "/tmp/my-deck", "--no-fullscreen"], "/workspace"),
+    ).toEqual({
+      mode: "present",
+      deckDir: "/tmp/my-deck",
+      windowed: true,
+    });
+  });
+
   it("throws without `<deck-dir>` in CLI mode, while allowing missing `<deck-dir>` when `allowMissingDeckDir: true` is passed for Electron desktop app launch", () => {
     expect(() => parseCliArgs([], "/workspace")).toThrow(/Usage: presentor \[dev\] <deck-dir>/);
     expect(

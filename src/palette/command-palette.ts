@@ -259,6 +259,7 @@ export type PaletteCommandKind =
   | "disengage-session"
   | "run-preflight"
   | "presenter-view"
+  | "fullscreen"
   | "settings";
 
 export interface PaletteCommandDescriptor {
@@ -286,6 +287,7 @@ const ACTION_LABELS: Record<KeybindingAction, string> = {
   undo: "Navigation Undo",
   nextBookmark: "Next Bookmark",
   prevBookmark: "Previous Bookmark",
+  toggleFullscreen: "Toggle Full Screen",
 };
 
 export interface CommandPaletteContextSnapshot {
@@ -295,6 +297,7 @@ export interface CommandPaletteContextSnapshot {
   readonly focus: FocusState;
   readonly keybindings: ResolvedKeybindings;
   readonly presenterViewOpen: boolean;
+  readonly fullscreen?: boolean;
   readonly devMode?: boolean;
 }
 
@@ -306,6 +309,7 @@ export interface CommandPaletteCallbacks {
   onDisengageSession(): void;
   onRunPreflight?(): void | Promise<unknown>;
   onTogglePresenterView(): void;
+  onToggleFullscreen?(): void;
   onUpdateKeybinding(update: KeybindingUpdate): void | Promise<void>;
   onResetKeybindings?(): void | Promise<void>;
   onClose(): void;
@@ -568,7 +572,24 @@ export function mountCommandPalette(
       },
     });
 
-    // 7. Interactive Keybinding Settings
+    // 8. Enter / Exit Full Screen
+    const isFullscreen = Boolean(snap.fullscreen);
+    items.push({
+      id: "stage:fullscreen",
+      kind: "fullscreen",
+      label: isFullscreen ? "Exit Full Screen" : "Enter Full Screen",
+      subtitle: isFullscreen
+        ? "Return Stage from full screen to windowed mode"
+        : "Expand Stage to full screen",
+      badge: isFullscreen ? "Full Screen" : "Window",
+      searchText: `${isFullscreen ? "exit leave" : "enter"} toggle full screen fullscreen windowed stage`,
+      execute: () => {
+        callbacks.onToggleFullscreen?.();
+        callbacks.onClose();
+      },
+    });
+
+    // 9. Interactive Keybinding Settings
     items.push({
       id: "settings:keybindings",
       kind: "settings",

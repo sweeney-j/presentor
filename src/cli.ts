@@ -37,6 +37,9 @@ async function main(): Promise<void> {
   if (parsed.runPreflight) {
     spawnArgs.push("--preflight");
   }
+  if (parsed.windowed) {
+    spawnArgs.push("--windowed");
+  }
 
   const child = spawn(electronExec, spawnArgs, { stdio: "inherit" });
 

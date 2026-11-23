@@ -66,16 +66,20 @@ function resolveInitialLaunchArgs(): {
   deckDir?: string;
   keybindingsPath: string;
   runPreflight: boolean;
+  windowed: boolean;
 } {
   if (process.env.PRESENTOR_DECK_DIR) {
     const envMode = process.env.PRESENTOR_MODE === "dev" ? "dev" : "present";
     const envPreflight =
       process.env.PRESENTOR_PREFLIGHT === "1" || process.env.PRESENTOR_PREFLIGHT === "true";
+    const envWindowed =
+      process.env.PRESENTOR_WINDOWED === "1" || process.env.PRESENTOR_WINDOWED === "true";
     return {
       mode: envMode,
       deckDir: path.resolve(process.env.PRESENTOR_DECK_DIR),
       keybindingsPath: resolveDefaultKeybindingsPath(),
       runPreflight: envPreflight,
+      windowed: envWindowed,
     };
   }
   const parsed = parseCliArgs(process.argv.slice(1), process.cwd(), {
@@ -86,6 +90,7 @@ function resolveInitialLaunchArgs(): {
     deckDir: parsed.deckDir,
     keybindingsPath: parsed.keybindingsPath ?? resolveDefaultKeybindingsPath(),
     runPreflight: Boolean(parsed.runPreflight),
+    windowed: Boolean(parsed.windowed),
   };
 }
 
@@ -112,6 +117,7 @@ async function createStageWindow(
     height: 720,
     useContentSize: true,
     frame: false,
+    fullscreenable: true,
     autoHideMenuBar: true,
     backgroundColor: "#000000",
     webPreferences: {
@@ -273,7 +279,13 @@ function broadcastToStageWindows(channel: string, payload: unknown): void {
 }
 
 async function startPresentorApp(): Promise<void> {
-  const { mode, deckDir: cliDeckDir, keybindingsPath, runPreflight } = resolveInitialLaunchArgs();
+  const {
+    mode,
+    deckDir: cliDeckDir,
+    keybindingsPath,
+    runPreflight,
+    windowed,
+  } = resolveInitialLaunchArgs();
 
   let deckDir = cliDeckDir;
   if (!deckDir) {
@@ -304,6 +316,61 @@ async function startPresentorApp(): Promise<void> {
   let stageWindow: BrowserWindow | null = null;
   let presenterWindow: BrowserWindow | null = null;
   let latestPresenterState: PresenterStateSnapshot | null = null;
+  let stageFullscreen = false;
+
+  function notifyStageFullscreen(fullscreen: boolean): void {
+    stageFullscreen = fullscreen;
+    if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) {
+      stageWindow.webContents.send("presentor:fullscreen-changed", fullscreen);
+    }
+  }
+
+  async function setStageFullscreen(target: boolean): Promise<boolean> {
+    const desired = Boolean(target);
+    stageFullscreen = desired;
+    if (!stageWindow || stageWindow.isDestroyed()) {
+      return stageFullscreen;
+    }
+    if (stageWindow.isFullScreen() === desired) {
+      notifyStageFullscreen(desired);
+      return desired;
+    }
+
+    const win = stageWindow;
+    notifyStageFullscreen(desired);
+    const settled = new Promise<void>((resolve) => {
+      let done = false;
+      const finish = (): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        clearTimeout(timer);
+        if (desired) {
+          win.removeListener("enter-full-screen", finish);
+        } else {
+          win.removeListener("leave-full-screen", finish);
+        }
+        win.removeListener("closed", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 1000);
+      if (desired) {
+        win.once("enter-full-screen", finish);
+      } else {
+        win.once("leave-full-screen", finish);
+      }
+      win.once("closed", finish);
+    });
+
+    win.setFullScreen(desired);
+    if (win.isFullScreen() !== desired) {
+      await settled;
+    }
+    const actual = !win.isDestroyed() ? win.isFullScreen() : desired;
+    notifyStageFullscreen(actual);
+    return actual;
+  }
 
   function notifyStagePresenterVisibility(open: boolean): void {
     if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) {
@@ -372,8 +439,21 @@ async function startPresentorApp(): Promise<void> {
   }
 
   ipcMain.handle("presentor:get-launch-mode", () => mode);
+  ipcMain.handle("presentor:get-windowed", () => windowed);
   ipcMain.handle("presentor:get-deck", () => deckBundle);
   ipcMain.handle("presentor:get-keybindings", () => resolvedKeybindings);
+  ipcMain.handle("presentor:get-fullscreen", () =>
+    stageWindow && !stageWindow.isDestroyed() ? stageWindow.isFullScreen() : stageFullscreen,
+  );
+  ipcMain.handle(
+    "presentor:set-fullscreen",
+    async (_event, fullscreen: boolean): Promise<boolean> => {
+      return setStageFullscreen(Boolean(fullscreen));
+    },
+  );
+  ipcMain.handle("presentor:toggle-fullscreen", async (): Promise<boolean> => {
+    return setStageFullscreen(!stageFullscreen);
+  });
 
   ipcMain.handle(
     "presentor:update-keybinding",
@@ -505,8 +585,15 @@ async function startPresentorApp(): Promise<void> {
 
   await app.whenReady();
   stageWindow = await createStageWindow(deckBundle, () => resolvedKeybindings);
+  stageWindow.on("enter-full-screen", () => {
+    notifyStageFullscreen(true);
+  });
+  stageWindow.on("leave-full-screen", () => {
+    notifyStageFullscreen(false);
+  });
   stageWindow.on("closed", () => {
     stageWindow = null;
+    stageFullscreen = false;
     if (presenterWindow && !presenterWindow.isDestroyed()) {
       presenterWindow.close();
     }
