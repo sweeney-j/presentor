@@ -18,6 +18,7 @@ export interface RawSceneManifestEntry {
   id?: string;
   title?: string;
   notes?: string;
+  bookmark?: string;
   src: string;
 }
 
@@ -153,6 +154,10 @@ export async function loadDeckFromDirectory(deckDir: string): Promise<LoadedDeck
         id: deriveSceneId(fallbackSrc, scenes.length, explicitId),
         title: normalized.title ?? block.title,
         notes: normalized.notes ?? block.notes,
+        bookmark:
+          blocks.length === 1
+            ? normalized.bookmark ?? block.bookmark
+            : block.bookmark,
         sourcePath: scenePath,
         html: extracted.cleanHtml,
         styles: resolvedStyles,

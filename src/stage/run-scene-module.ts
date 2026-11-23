@@ -1,11 +1,17 @@
-import type { SceneHandle, SceneScriptDescriptor } from "./types.js";
+import type { SceneHandle, SceneScriptDescriptor, SceneStepDefinition } from "./types.js";
 
 let globalModuleNonce = 0;
+
+export interface SceneRegistrationHooks {
+  onRegisterStep?(definition: SceneStepDefinition): void;
+  onRegisterBookmark?(name: string): void;
+}
 
 export function createSceneHandle(
   id: string,
   index: number,
   rootElement: HTMLElement,
+  hooks: SceneRegistrationHooks = {},
 ): SceneHandle {
   return {
     id,
@@ -17,6 +23,12 @@ export function createSceneHandle(
     },
     querySelectorAll<E extends Element = Element>(selector: string): NodeListOf<E> {
       return rootElement.querySelectorAll<E>(selector);
+    },
+    step(definition: SceneStepDefinition): void {
+      hooks.onRegisterStep?.(definition);
+    },
+    bookmark(name: string): void {
+      hooks.onRegisterBookmark?.(name);
     },
   };
 }
