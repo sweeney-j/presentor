@@ -116,7 +116,9 @@ async function createStageWindow(
     width: 1280,
     height: 720,
     useContentSize: true,
-    frame: false,
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hidden" as const }
+      : { frame: false }),
     fullscreenable: true,
     autoHideMenuBar: true,
     backgroundColor: "#000000",
