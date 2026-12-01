@@ -1,0 +1,57 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="title-layout">
+    <div class="anim-rise" style="--d:0">
+      <div class="eyebrow"><span class="dot"></span>Presentor · Case Study in Skill-Driven Engineering</div>
+    </div>
+
+    <div class="title-hero anim-rise" style="--d:1">
+      <h1>From a two-sentence prompt<br>to a <em>verified</em> feature.</h1>
+      <p class="title-lede">
+        Walking through <code class="inline">/grill-with-docs</code>, <code class="inline">/to-spec</code>, and <code class="inline">/to-tickets</code> on a real Presentor change — and running the result live inside the last Scene.
+      </p>
+    </div>
+
+    <div class="workflow-strip" data-strip>
+      <div class="wf-card highlight" style="--i:0">
+        <span class="wf-num">01 · INTERROGATE</span>
+        <span class="wf-cmd">/grill-with-docs</span>
+        <p class="wf-desc">Challenge assumptions, catch edge cases, and record ADR-0005 before writing code.</p>
+      </div>
+      <div class="wf-card" style="--i:1">
+        <span class="wf-num">02 · SYNTHESIZE</span>
+        <span class="wf-cmd">/to-spec</span>
+        <p class="wf-desc">Lock user stories, testing seams, and scope into a single GitHub spec (#11).</p>
+      </div>
+      <div class="wf-card" style="--i:2">
+        <span class="wf-num">03 · SLICE</span>
+        <span class="wf-cmd">/to-tickets</span>
+        <p class="wf-desc">Break the spec into dependency-ordered vertical tracer bullets (#12–#14).</p>
+      </div>
+      <div class="wf-card" style="--i:3">
+        <span class="wf-num">04 · DELIVER</span>
+        <span class="wf-cmd">Ship &amp; Demo</span>
+        <p class="wf-desc">Land the PR with tests — then run Presentor inside Presentor to prove it.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+export default function (scene) {
+  const strip = scene.root.querySelector("[data-strip]");
+  const apply = (step) => {
+    strip.classList.toggle("on", step >= 1);
+  };
+  apply(0);
+  scene.step({
+    title: "Show workflow pipeline",
+    enter: () => apply(1),
+    back: () => apply(0),
+  });
+}
+</script>

@@ -1,0 +1,281 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="scene-top anim-rise" style="--d:0">
+    <div>
+      <div class="eyebrow"><span class="dot"></span>Interrogation · Round 1 of 2</div>
+      <h2>Locking Down Architecture &amp; Boundaries (<code class="inline">Q1–Q4</code>)</h2>
+    </div>
+    <span class="page-badge" data-round-status>0 / 4 reviewed</span>
+  </div>
+
+  <div class="grill-board" data-board>
+    <div class="col-head q-head">
+      <span>Questions Raised by Agent</span>
+      <span>Click Next to inspect</span>
+    </div>
+    <div class="col-head a-head">
+      <span>My Answers &amp; Decisions</span>
+      <span>Mapped 1-to-1</span>
+    </div>
+
+    <div class="q-stack" data-q-stack>
+      <div class="q-card" data-q="1" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q1</span>
+          <div class="q-title">Windowed header bar architecture</div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="2" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q2</span>
+          <div class="q-title">When the header bar is visible</div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="3" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q3</span>
+          <div class="q-title">Settings modal scope</div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="4" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q4</span>
+          <div class="q-title">Redefining the “chromeless Stage” boundary</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="a-stack" data-a-stack>
+      <div class="a-card" data-a="1" style="--row:0">
+        <div class="a-badge">A1</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes, that is what I want.”</div>
+          <div class="a-note">Use a single custom integrated ~38px header bar above the <code class="inline">Stage</code>.</div>
+        </div>
+      </div>
+
+      <div class="a-card" data-a="2" style="--row:1">
+        <div class="a-badge">A2</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Only visible when not in full screen mode — click the green light and the entire bar disappears.”</div>
+          <div class="a-note">Header shows in windowed <code class="inline">Preflight</code> &amp; <code class="inline">Stage</code>; collapses completely in full screen.</div>
+        </div>
+      </div>
+
+      <div class="a-card" data-a="3" style="--row:2">
+        <div class="a-badge">A3</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes, we can reuse the <code class="inline">Cmd+K</code> settings modal already made.”</div>
+          <div class="a-note">Standalone Keybinding Settings modal without the <code class="inline">← Commands</code> header.</div>
+        </div>
+      </div>
+
+      <div class="a-card" data-a="4" style="--row:3">
+        <div class="a-badge">A4</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes, that is the fix — the Stage needs to be adjusted to account for the top header bar.”</div>
+          <div class="a-note">Update <code class="inline">README.md</code> and <code class="inline">tests/e2e/stage-window.spec.ts</code> accordingly.</div>
+        </div>
+      </div>
+    </div>
+
+    <svg class="arrow-svg" data-arrow-svg aria-hidden="true"></svg>
+  </div>
+</div>
+
+<!-- Question Modal -->
+<div class="modal-backdrop" data-q-modal data-open="false" role="dialog" aria-label="Question Details">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div class="modal-header-left">
+        <span class="q-badge" data-modal-qnum>❓ Q1</span>
+        <span class="modal-title" data-modal-title>Title</span>
+      </div>
+      <span class="modal-progress" data-modal-progress>1 of 4</span>
+    </div>
+    <div class="modal-body" data-modal-body></div>
+    <div class="modal-footer">
+      <div class="step-dots" data-modal-dots>
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <span data-modal-hint>Next → Next Question</span>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const QUESTIONS = [
+  {
+    id: "Q1",
+    title: "Windowed header bar architecture",
+    prompt:
+      'Should the windowed top bar be a <strong>custom integrated header bar</strong> inside the app — keeping <code class="inline">titleBarStyle: "hidden"</code> on macOS with native traffic lights on the left and <code class="inline">frame: false</code> elsewhere, placing OS window controls, drag area, and the Settings icon in one ~38px bar above the <code class="inline">Stage</code> — or switch to a <strong>native OS title bar</strong> (<code class="inline">frame: true</code>) with a second toolbar strip underneath?',
+    proposed:
+      "<strong>➡️ Proposed:</strong> Use a custom integrated header bar so window controls, drag region, and the Settings icon live in a single compact bar.",
+  },
+  {
+    id: "Q2",
+    title: "When the header bar is visible",
+    prompt:
+      'Presentor enters non-fullscreen states in <code class="inline">dev</code> mode, <code class="inline">present --windowed</code>, during the <code class="inline">Preflight</code> gate, and when exiting full screen mid-talk (<code class="inline">F</code> / <code class="inline">Cmd+K</code>). Should the top header bar appear <strong>whenever the window is not in full screen</strong> (including during <code class="inline">Preflight</code>), and hide completely in full screen so the <code class="inline">Stage</code> remains edge-to-edge?',
+    proposed:
+      "<strong>➡️ Proposed:</strong> Show the header bar whenever the window is not in full screen (including <code class=\"inline\">Preflight</code>), and hide it completely in full screen.",
+  },
+  {
+    id: "Q3",
+    title: "Settings modal scope",
+    prompt:
+      'Given that <code class="inline">Cmd+K</code> already has an interactive Keybinding Settings editor for <code class="inline">keybindings.json</code>, should clicking the top-right Settings icon open <strong>that existing Keybinding Settings UI as a standalone Settings modal</strong> (without the <code class="inline">← Commands</code> palette header), or do you want additional non-keybinding settings in that modal too?',
+    proposed:
+      '<strong>➡️ Proposed:</strong> Reuse the existing Keybinding Settings UI as a standalone Settings modal focused on keybindings (while keeping <code class="inline">Cmd+K</code> → Keybinding Settings working).',
+  },
+  {
+    id: "Q4",
+    title: 'Redefining the “chromeless Stage” boundary',
+    prompt:
+      '<code class="inline">README.md</code> currently describes Presentor as a “chromeless Electron <code class="inline">Stage</code>”, and <code class="inline">tests/e2e/stage-window.spec.ts</code> expects zero chrome height in windowed <code class="inline">Stage</code> layout math. Should we treat <strong>full screen</strong> as strictly chromeless and update <code class="inline">README.md</code> and that windowed E2E test to account for the header bar above the <code class="inline">Stage</code>?',
+    proposed:
+      "<strong>➡️ Proposed:</strong> Full screen stays 100% chromeless, and windowed mode reserves the top header bar above the <code class=\"inline\">Stage</code> viewport.",
+  },
+];
+
+export default function (scene) {
+  const root = scene.root;
+  const board = root.querySelector("[data-board]");
+  const qStack = root.querySelector("[data-q-stack]");
+  const aStack = root.querySelector("[data-a-stack]");
+  const svg = root.querySelector("[data-arrow-svg]");
+  const statusEl = root.querySelector("[data-round-status]");
+
+  const modal = root.querySelector("[data-q-modal]");
+  const qNumEl = root.querySelector("[data-modal-qnum]");
+  const qTitleEl = root.querySelector("[data-modal-title]");
+  const qProgressEl = root.querySelector("[data-modal-progress]");
+  const qBodyEl = root.querySelector("[data-modal-body]");
+  const dots = [...root.querySelectorAll("[data-modal-dots] i")];
+  const hintEl = root.querySelector("[data-modal-hint]");
+
+  const qCards = [...root.querySelectorAll(".q-card")];
+
+  function getOffsetRelativeTo(el, ancestor) {
+    let x = 0;
+    let y = 0;
+    let cur = el;
+    while (cur && cur !== ancestor) {
+      x += cur.offsetLeft || 0;
+      y += cur.offsetTop || 0;
+      cur = cur.offsetParent;
+    }
+    return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+  }
+
+  function drawArrows() {
+    const bw = board.clientWidth;
+    const bh = board.clientHeight;
+    if (!bw || !bh) return;
+    svg.setAttribute("viewBox", `0 0 ${bw} ${bh}`);
+    svg.innerHTML = "";
+    const ns = "http://www.w3.org/2000/svg";
+
+    for (let i = 0; i < 4; i++) {
+      const qCard = qStack.children[i];
+      const aCard = aStack.children[i];
+      if (!qCard || !aCard) continue;
+
+      const qBox = getOffsetRelativeTo(qCard, board);
+      const aBox = getOffsetRelativeTo(aCard, board);
+      const x1 = qBox.x + qBox.w + 4;
+      const y1 = qBox.y + qBox.h / 2;
+      const x2 = aBox.x - 8;
+      const y2 = aBox.y + aBox.h / 2;
+      const span = Math.max(40, x2 - x1);
+
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("class", "arrow-path");
+      path.style.setProperty("--row", String(i));
+      path.setAttribute(
+        "d",
+        `M ${x1} ${y1} C ${x1 + span * 0.45} ${y1}, ${x2 - span * 0.45} ${y2}, ${x2} ${y2}`,
+      );
+      svg.appendChild(path);
+
+      const len = typeof path.getTotalLength === "function" ? Math.ceil(path.getTotalLength()) : 200;
+      path.style.setProperty("--len", String(len));
+
+      const head = document.createElementNS(ns, "path");
+      head.setAttribute("class", "arrow-head");
+      head.style.setProperty("--row", String(i));
+      head.setAttribute("d", `M ${x2 - 11} ${y2 - 7} L ${x2} ${y2} L ${x2 - 11} ${y2 + 7}`);
+      svg.appendChild(head);
+    }
+  }
+
+  function applyStep(step) {
+    // step 0: idle
+    // step 1..4: modal open for Q1..Q4
+    // step 5: modal closed, answers & arrows revealed
+    drawArrows();
+
+    const showingAnswers = step >= 5;
+    const modalIdx = step >= 1 && step <= 4 ? step - 1 : -1;
+
+    board.classList.toggle("show-answers", showingAnswers);
+
+    qCards.forEach((card, idx) => {
+      if (showingAnswers) {
+        card.setAttribute("data-state", "answered");
+      } else if (idx === modalIdx) {
+        card.setAttribute("data-state", "active");
+      } else if (modalIdx > idx) {
+        card.setAttribute("data-state", "reviewed");
+      } else {
+        card.setAttribute("data-state", "idle");
+      }
+    });
+
+    if (modalIdx >= 0) {
+      const q = QUESTIONS[modalIdx];
+      qNumEl.textContent = `❓ ${q.id}`;
+      qTitleEl.textContent = q.title;
+      qProgressEl.textContent = `${modalIdx + 1} of ${QUESTIONS.length}`;
+      qBodyEl.innerHTML = `
+        <p class="q-modal-prompt">${q.prompt}</p>
+        <div class="q-modal-proposed">${q.proposed}</div>
+      `;
+      dots.forEach((dot, idx) => {
+        dot.classList.toggle("active", idx === modalIdx);
+        dot.classList.toggle("done", idx < modalIdx);
+      });
+      hintEl.textContent =
+        modalIdx === QUESTIONS.length - 1 ? "Next → Reveal All Answers" : "Next → Next Question";
+      modal.setAttribute("data-open", "true");
+      statusEl.textContent = `Inspecting ${q.id} of 4`;
+    } else {
+      modal.setAttribute("data-open", "false");
+      statusEl.textContent = showingAnswers ? "4 / 4 answered" : "0 / 4 reviewed";
+    }
+  }
+
+  drawArrows();
+  applyStep(0);
+
+  for (let s = 1; s <= 5; s++) {
+    scene.step({
+      title: s <= 4 ? `Inspect Q${s}` : "Reveal Round 1 answers",
+      enter: () => applyStep(s),
+      back: () => applyStep(s - 1),
+    });
+  }
+}
+</script>

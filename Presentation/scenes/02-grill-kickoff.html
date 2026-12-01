@@ -1,0 +1,107 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="scene-top anim-rise" style="--d:0">
+    <div>
+      <div class="eyebrow"><span class="dot"></span>Step 01 · <span class="cmd-pill"><span class="slash">/</span>grill-with-docs</span></div>
+      <h2>Two coupled needs — and a broken window edge</h2>
+    </div>
+    <span class="page-badge">Scene 02 · Kickoff</span>
+  </div>
+
+  <div class="kickoff-grid">
+    <div class="kickoff-left anim-rise" style="--d:1">
+      <div class="paper-card">
+        <span class="card-tag fix">The Fix</span>
+        <h3>Traffic lights overlap the Stage</h3>
+        <p>
+          In windowed mode on macOS, hidden title-bar controls float directly on top of the active <code class="inline">Scene</code> content with no header bar to grab or clear them.
+        </p>
+      </div>
+
+      <div class="paper-card">
+        <span class="card-tag feature">The Feature</span>
+        <h3>Discoverable Keybinding Settings</h3>
+        <p>
+          Editing <code class="inline">keybindings.json</code> by hand isn’t ergonomic — presenters need a Settings gear icon in the top-right of that windowed header bar.
+        </p>
+      </div>
+
+      <div class="next-cue">
+        <span>Prompt fed into <code class="inline">/grill-with-docs</code></span>
+        <strong>NEXT → OPEN PROMPT MODAL</strong>
+      </div>
+    </div>
+
+    <div class="screenshot-frame anim-rise" style="--d:2">
+      <div class="frame-caption">
+        <span><strong>Before Screenshot.png</strong> — Windowed Stage before the fix</span>
+        <span>macOS traffic lights collide with headline</span>
+      </div>
+      <div class="frame-img-box">
+        <div class="before-aspect-box">
+          <img data-before-img alt="Presentor windowed Stage before fix showing macOS traffic lights overlapping Live Technical Demos" />
+          <div class="overlap-callout"></div>
+          <div class="overlap-label">Controls overlap Scene content</div>
+          <div class="missing-settings-label">No top-right Settings icon</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Popup containing the exact user prompt -->
+<div class="modal-backdrop" data-prompt-modal data-open="false" role="dialog" aria-label="Initial Prompt">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div class="modal-header-left">
+        <span class="q-badge">PROMPT</span>
+        <span class="modal-title">What I Prompted</span>
+      </div>
+      <span class="modal-progress">/grill-with-docs</span>
+    </div>
+    <div class="modal-body">
+      <div class="prompt-box">
+        <div class="prompt-cmd">/grill-with-docs</div>
+        <p class="prompt-lead">
+          I would like to add a fix and a new feature. Both go hand in hand.
+        </p>
+        <div class="prompt-part">
+          <strong>Fix:</strong> Currently when in windowed mode, the viewable presentation frame overlaps with the window action buttons in the top left. Could we add a header that all apps have that is a bar at the top of the window.
+        </div>
+        <div class="prompt-part feature">
+          <strong>Feature:</strong> I want in the top right for there to be a little settings icon. Right now we can adjust the keybindings in the json file but I don’t love that. I want to be able to open a settings modal by clicking on the settings icon in the top bar when in windowed mode.
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <span>Initial description handed to the grilling skill</span>
+      <span>Next → Begin Grill Round 1 (Q1–Q4)</span>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import beforeImg from "../assets/before.js";
+
+export default function (scene) {
+  const root = scene.root;
+  const img = root.querySelector("[data-before-img]");
+  if (img) img.src = beforeImg;
+
+  const modal = root.querySelector("[data-prompt-modal]");
+  const apply = (step) => {
+    modal.setAttribute("data-open", step >= 1 ? "true" : "false");
+  };
+
+  apply(0);
+  scene.step({
+    title: "Show /grill-with-docs prompt modal",
+    enter: () => apply(1),
+    back: () => apply(0),
+  });
+}
+</script>

@@ -1,0 +1,72 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="demo-wrap">
+  <div class="demo-topbar">
+    <div class="demo-topbar-left">
+      <span class="cmd-pill"><span class="slash">LIVE</span> DEMO</span>
+      <h2>Presentor Inside Presentor</h2>
+    </div>
+    <div class="demo-hints">
+      <span class="hint-chip"><strong>Click inside</strong> to interact</span>
+      <span class="hint-chip"><strong>Green light / F</strong> Full Screen</span>
+      <span class="hint-chip"><strong>⚙ Gear</strong> Keybindings</span>
+      <span class="hint-chip"><strong>Cmd+Esc</strong> Exit Session</span>
+    </div>
+  </div>
+
+  <div class="demo-stage-slot-area">
+    <div class="demo-slot-box">
+      <div class="demo-fallback-underlay" style="border-radius:14px">
+        <h3>Embedded Presentor Session</h3>
+        <p>
+          Waiting for local demo server at <code class="inline" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)">http://127.0.0.1:45199/</code>.
+          Launch with <code class="inline" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)">pnpm exec presentor ./Presentation</code> or trigger <code class="inline" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.2)">Cmd+K → Run Preflight</code>.
+        </p>
+      </div>
+      <presentor-session name="presentor-demo" viewport="1480x770"></presentor-session>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+export default function (scene) {
+  const slot = scene.root.querySelector('presentor-session[name="presentor-demo"]');
+  if (!slot) return;
+
+  let lastViewport = "";
+  let rafId = null;
+
+  function syncNativePixelViewport() {
+    rafId = null;
+    const rect = slot.getBoundingClientRect();
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    if (w < 400 || h < 240) return;
+    const next = `${w}x${h}`;
+    if (next !== lastViewport) {
+      lastViewport = next;
+      slot.setAttribute("viewport", next);
+    }
+  }
+
+  function scheduleSync() {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(syncNativePixelViewport);
+  }
+
+  syncNativePixelViewport();
+  window.addEventListener("resize", scheduleSync);
+
+  const stageEl = scene.root.closest("[data-presentor-stage]");
+  if (stageEl && typeof MutationObserver !== "undefined") {
+    const mo = new MutationObserver(scheduleSync);
+    mo.observe(stageEl, {
+      attributes: true,
+      attributeFilter: ["data-scale", "style", "data-fullscreen"],
+    });
+  }
+}
+</script>

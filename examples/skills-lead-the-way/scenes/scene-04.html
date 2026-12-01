@@ -1,0 +1,84 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+<div class="slide-root">
+
+    <h2>We explore two or three layers. The rest find us later.</h2>
+    <div class="layers">
+      <div class="layer known" style="--li:0"><b>Layer 1</b><span>What the feature does</span></div>
+      <div class="layer known" style="--li:1"><b>Layer 2</b><span>Who uses it and how</span></div>
+      <div class="layer known" style="--li:2"><b>Layer 3</b><span>The main flows and data</span></div>
+      <div class="layer unknown" style="--li:3"><b>Layer 4</b><span class="q frag" data-f="1" data-t="write">What happens when two requests race?</span></div>
+      <div class="layer unknown" style="--li:4"><b>Layer 5</b><span class="q frag" data-f="2" data-t="write">What does “active user” actually mean?</span></div>
+      <div class="layer unknown" style="--li:5"><b>Layer 6</b><span class="q frag" data-f="3" data-t="write">Who owns this data after the migration?</span></div>
+    </div>
+    <p class="layers-note hand frag" data-f="3" data-t="write" style="transition-delay:.6s">the questions we never asked</p>
+    <div class="wedge frag" data-f="4" data-t="right">
+      <svg viewBox="0 0 470 300" aria-hidden="true">
+        <path class="area" d="M10 150 L460 20 L460 280 Z" fill="var(--pen)"/>
+        <path class="stroke" d="M10 150 L460 20 M10 150 L460 280" stroke="var(--pen)" stroke-width="3" fill="none"/>
+        <circle cx="10" cy="150" r="7" fill="var(--pen)"/>
+        <text x="20" y="196" font-family="Archivo" font-size="20" fill="var(--ink)">small ambiguity</text>
+        <text x="300" y="158" font-family="Archivo" font-size="20" font-weight="700" fill="var(--ink)">big problem</text>
+      </svg>
+      <p>A gap in the spec widens as the implementation grows around it.</p>
+    </div>
+  
+</div>
+<script type="module">
+export default function (scene) {
+  const root = scene.root;
+  root.querySelectorAll(".split").forEach((el) => {
+    if (el.dataset.splitDone) return;
+    el.dataset.splitDone = "1";
+    let wi = 0;
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        const frag = document.createDocumentFragment();
+        node.textContent.split(/(\s+)/).forEach((part) => {
+          if (!part) return;
+          if (/^\s+$/.test(part)) frag.appendChild(document.createTextNode(part));
+          else {
+            const span = document.createElement("span");
+            span.className = "w";
+            span.style.setProperty("--wi", String(wi++));
+            span.textContent = part;
+            frag.appendChild(span);
+          }
+        });
+        node.replaceWith(frag);
+      } else if (node.nodeType === 1) {
+        [...node.childNodes].forEach(walk);
+      }
+    };
+    walk(el);
+  });
+
+  const maxStep = Math.max(
+    0,
+    ...[...root.querySelectorAll("[data-f], [data-mk]")].map((el) =>
+      Number(el.dataset.f ?? el.dataset.mk ?? 0)
+    )
+  );
+
+  const applyStep = (step) => {
+    root.querySelectorAll("[data-f]").forEach((el) => {
+      el.classList.toggle("on", step >= Number(el.dataset.f));
+    });
+    root.querySelectorAll("[data-mk]").forEach((el) => {
+      el.classList.toggle("on", step >= Number(el.dataset.mk));
+    });
+    const capped = root.querySelector(".col.capped");
+    if (capped) capped.classList.toggle("hit", step >= 4);
+  };
+
+  applyStep(0);
+  for (let s = 1; s <= maxStep; s++) {
+    scene.step({
+      enter: () => applyStep(s),
+      back: () => applyStep(s - 1),
+    });
+  }
+}
+</script>

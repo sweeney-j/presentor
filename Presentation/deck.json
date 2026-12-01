@@ -1,0 +1,82 @@
+{
+  "title": "From Prompt to Shipped — Presentor Case Study",
+  "stage": {
+    "width": 1600,
+    "height": 900
+  },
+  "preflight": {
+    "cwd": ".",
+    "services": [
+      {
+        "name": "nested-presentor",
+        "command": "sh ./start-demo.sh"
+      }
+    ],
+    "timeoutMs": 15000,
+    "intervalMs": 150
+  },
+  "sessions": {
+    "presentor-demo": {
+      "url": "http://127.0.0.1:45199/",
+      "viewport": "1480x770"
+    }
+  },
+  "scenes": [
+    {
+      "id": "01-title",
+      "title": "Title",
+      "bookmark": "Start",
+      "src": "scenes/01-title.html",
+      "notes": "Introduce how /grill-with-docs, /to-spec, and /to-tickets turned a brief fix+feature prompt into a shipped PR and live nested demo."
+    },
+    {
+      "id": "02-grill-kickoff",
+      "title": "/grill-with-docs — Kickoff & Prompt",
+      "bookmark": "Grill Kickoff",
+      "src": "scenes/02-grill-kickoff.html",
+      "notes": "Show Before Screenshot.png where macOS traffic lights overlap the headline, then pop up the modal with the exact initial prompt."
+    },
+    {
+      "id": "03-grill-round-1",
+      "title": "Grill Round 1 (Q1–Q4)",
+      "bookmark": "Grill Round 1",
+      "src": "scenes/03-grill-round-1.html",
+      "notes": "Step through Q1–Q4 modals on the left, then pop in all four answers with animated arrows."
+    },
+    {
+      "id": "04-grill-round-2",
+      "title": "Grill Round 2 (Q5–Q8) & Edge Cases",
+      "bookmark": "Grill Round 2",
+      "src": "scenes/04-grill-round-2.html",
+      "notes": "Step through Q5–Q8 modals, pop in answers with arrows, then spotlight Q6 to illustrate catching the Preflight disabled-gear edge case."
+    },
+    {
+      "id": "05-to-spec",
+      "title": "/to-spec — Spec Synthesis",
+      "bookmark": "To Spec",
+      "src": "scenes/05-to-spec.html",
+      "notes": "Advance to shoot spec1 through spec4 out the top of the frame, revealing each spec sheet underneath."
+    },
+    {
+      "id": "06-to-tickets",
+      "title": "/to-tickets — Vertical Slices",
+      "bookmark": "To Tickets",
+      "src": "scenes/06-to-tickets.html",
+      "notes": "Show how Spec #11 became vertical tracer-bullet tickets (#12–#14) illustrated with ticket1.png."
+    },
+    {
+      "id": "07-pr-shipped",
+      "title": "Shipped PR & Verification",
+      "bookmark": "Shipped PR",
+      "src": "scenes/07-pr-shipped.html",
+      "notes": "Review the shipped PR banner, Fix.png, and Settings.png before launching the live embedded demo."
+    },
+    {
+      "id": "08-live-demo",
+      "title": "Live Demo — Presentor Inside Presentor",
+      "bookmark": "Live Demo",
+      "src": "scenes/08-live-demo.html",
+      "notes": "Click inside the embedded Presentor session to step through Skills lead the way, open Settings, test Simulate Preflight, toggle Linux/Win controls, and click the green traffic light for Full Screen."
+    }
+  ]
+}

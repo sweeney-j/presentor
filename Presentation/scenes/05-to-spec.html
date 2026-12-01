@@ -1,0 +1,172 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="scene-top anim-rise" style="--d:0">
+    <div>
+      <div class="eyebrow"><span class="dot"></span>Step 02 · <span class="cmd-pill"><span class="slash">/</span>to-spec</span></div>
+      <h2>Hardening Every Answer into Issue #11</h2>
+    </div>
+    <span class="page-badge" data-spec-badge>Spec Sheet 1 / 5</span>
+  </div>
+
+  <div class="spec-layout">
+    <div class="spec-sidebar anim-rise" style="--d:1">
+      <div class="paper-card" style="padding:18px 20px">
+        <p>
+          <code class="inline">/to-spec</code> synthesizes the grill answers, <code class="inline">GLOSSARY.md</code> vocabulary, <code class="inline">ADR-0005</code>, and testing seams into a single GitHub spec before implementation begins.
+        </p>
+      </div>
+
+      <ul class="spec-checklist" data-spec-list>
+        <li class="spec-item" data-idx="0" data-state="active">
+          <span class="spec-item-num">01</span>
+          <div class="spec-item-text">
+            <span class="spec-item-title">Problem &amp; Solution</span>
+            <span class="spec-item-sub">spec1.png · Framing the fix &amp; feature</span>
+          </div>
+        </li>
+        <li class="spec-item" data-idx="1" data-state="upcoming">
+          <span class="spec-item-num">02</span>
+          <div class="spec-item-text">
+            <span class="spec-item-title">18 User Stories</span>
+            <span class="spec-item-sub">spec2.png · Windowed, Full Screen, Preflight &amp; Focus</span>
+          </div>
+        </li>
+        <li class="spec-item" data-idx="2" data-state="upcoming">
+          <span class="spec-item-num">03</span>
+          <div class="spec-item-text">
+            <span class="spec-item-title">Implementation Decisions</span>
+            <span class="spec-item-sub">spec3.png · Shell, IPC controls &amp; modal reuse</span>
+          </div>
+        </li>
+        <li class="spec-item" data-idx="3" data-state="upcoming">
+          <span class="spec-item-num">04</span>
+          <div class="spec-item-text">
+            <span class="spec-item-title">Testing Decisions</span>
+            <span class="spec-item-sub">spec4.png · PresentorRuntime &amp; Electron E2E</span>
+          </div>
+        </li>
+        <li class="spec-item" data-idx="4" data-state="upcoming">
+          <span class="spec-item-num">05</span>
+          <div class="spec-item-text">
+            <span class="spec-item-title">Out of Scope &amp; Notes</span>
+            <span class="spec-item-sub">spec5.png · Guardrails &amp; ADR-0005 alignment</span>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <div class="spec-viewport-frame anim-rise" style="--d:2">
+      <div class="spec-frame-topbar">
+        <span style="font-family:var(--mono);font-size:13px;font-weight:700;color:var(--ink-soft)" data-sheet-label>
+          spec1.png — Problem Statement &amp; Solution
+        </span>
+        <span style="font-family:var(--mono);font-size:12px;color:var(--coral-deep)" data-sheet-cue>
+          Next → Shoot top sheet out
+        </span>
+      </div>
+
+      <div class="spec-stack-stage">
+        <div class="spec-sheet" data-sheet="0" data-pos="0" style="z-index:5">
+          <img data-spec-img="0" alt="Spec sheet 1: Problem Statement and Solution" />
+          <div class="spec-sheet-footer">
+            <span>Issue #11 · Windowed Stage Header Bar &amp; Settings Modal</span>
+            <span>spec1.png (1 / 5)</span>
+          </div>
+        </div>
+        <div class="spec-sheet" data-sheet="1" data-pos="1" style="z-index:4">
+          <img data-spec-img="1" alt="Spec sheet 2: 18 User Stories" />
+          <div class="spec-sheet-footer">
+            <span>Issue #11 · Behavioral User Stories (1–18)</span>
+            <span>spec2.png (2 / 5)</span>
+          </div>
+        </div>
+        <div class="spec-sheet" data-sheet="2" data-pos="2" style="z-index:3">
+          <img data-spec-img="2" alt="Spec sheet 3: Implementation Decisions" />
+          <div class="spec-sheet-footer">
+            <span>Issue #11 · Architecture &amp; Implementation Decisions</span>
+            <span>spec3.png (3 / 5)</span>
+          </div>
+        </div>
+        <div class="spec-sheet" data-sheet="3" data-pos="3" style="z-index:2">
+          <img data-spec-img="3" alt="Spec sheet 4: Testing Decisions" />
+          <div class="spec-sheet-footer">
+            <span>Issue #11 · Testing Seams &amp; Decisions</span>
+            <span>spec4.png (4 / 5)</span>
+          </div>
+        </div>
+        <div class="spec-sheet" data-sheet="4" data-pos="4" style="z-index:1">
+          <img data-spec-img="4" alt="Spec sheet 5: Out of Scope and Further Notes" />
+          <div class="spec-sheet-footer">
+            <span>Issue #11 · Out of Scope &amp; Further Notes</span>
+            <span>spec5.png (5 / 5)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import spec1 from "../assets/spec1.js";
+import spec2 from "../assets/spec2.js";
+import spec3 from "../assets/spec3.js";
+import spec4 from "../assets/spec4.js";
+import spec5 from "../assets/spec5.js";
+
+const LABELS = [
+  "spec1.png — Problem Statement & Solution",
+  "spec2.png — 18 User Stories",
+  "spec3.png — Implementation Decisions",
+  "spec4.png — Testing Decisions",
+  "spec5.png — Out of Scope & Further Notes",
+];
+
+export default function (scene) {
+  const root = scene.root;
+  const srcs = [spec1, spec2, spec3, spec4, spec5];
+  srcs.forEach((src, i) => {
+    const img = root.querySelector(`[data-spec-img="${i}"]`);
+    if (img) img.src = src;
+  });
+
+  const sheets = [...root.querySelectorAll("[data-sheet]")];
+  const items = [...root.querySelectorAll("[data-idx]")];
+  const badgeEl = root.querySelector("[data-spec-badge]");
+  const labelEl = root.querySelector("[data-sheet-label]");
+  const cueEl = root.querySelector("[data-sheet-cue]");
+
+  function applyStep(step) {
+    sheets.forEach((sheet, idx) => {
+      if (idx < step) {
+        sheet.setAttribute("data-pos", "shot");
+      } else {
+        sheet.setAttribute("data-pos", String(idx - step));
+      }
+    });
+
+    items.forEach((item, idx) => {
+      item.setAttribute(
+        "data-state",
+        idx < step ? "done" : idx === step ? "active" : "upcoming",
+      );
+    });
+
+    badgeEl.textContent = `Spec Sheet ${step + 1} / 5`;
+    labelEl.textContent = LABELS[step] ?? "";
+    cueEl.textContent = step < 4 ? "Next → Shoot top sheet out" : "Next → /to-tickets";
+  }
+
+  applyStep(0);
+  for (let s = 1; s <= 4; s++) {
+    scene.step({
+      title: `Reveal spec${s + 1}.png`,
+      enter: () => applyStep(s),
+      back: () => applyStep(s - 1),
+    });
+  }
+}
+</script>

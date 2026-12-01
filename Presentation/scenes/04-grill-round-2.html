@@ -1,0 +1,337 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="scene-top anim-rise" style="--d:0">
+    <div>
+      <div class="eyebrow"><span class="dot"></span>Interrogation · Round 2 of 2</div>
+      <h2>Controls, Focus &amp; Edge Cases (<code class="inline">Q5–Q8</code>)</h2>
+    </div>
+    <span class="page-badge" data-round-status>0 / 4 reviewed</span>
+  </div>
+
+  <div class="grill-board" data-board>
+    <div class="col-head q-head">
+      <span>Follow-up Questions</span>
+      <span>Click Next to inspect</span>
+    </div>
+    <div class="col-head a-head">
+      <span>My Answers &amp; Edge-Case Overrides</span>
+      <span>Mapped 1-to-1</span>
+    </div>
+
+    <div class="q-stack" data-q-stack>
+      <div class="q-card" data-q="5" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q5</span>
+          <div class="q-title">Header bar contents &amp; non-macOS window controls</div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="6" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q6</span>
+          <div class="q-title">Settings icon during <code class="inline">Preflight</code></div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="7" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q7</span>
+          <div class="q-title">Standalone Settings modal controls &amp; focus restoration</div>
+        </div>
+      </div>
+
+      <div class="q-card" data-q="8" data-state="idle">
+        <div class="q-mark">?</div>
+        <div class="q-meta">
+          <span class="q-id">Q8</span>
+          <div class="q-title">Domain documentation (<code class="inline">GLOSSARY.md</code> &amp; ADR)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="a-stack" data-a-stack>
+      <div class="a-card" data-a="5" style="--row:0">
+        <div class="a-badge">A5</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes, this layout sounds good.”</div>
+          <div class="a-note">Minimal bar: traffic lights / min-max-close, centered <code class="inline">Deck</code> title, Settings gear.</div>
+        </div>
+      </div>
+
+      <div class="a-card is-override" data-a="6" style="--row:1">
+        <div class="a-badge">A6</div>
+        <div class="a-text-wrap">
+          <span class="override-pill">Edge Case Override · Rejected Default</span>
+          <div class="a-quote">“Let’s actually disable the settings icon during Preflight.”</div>
+          <div class="a-note">Keep the gear button disabled &amp; non-clickable until the <code class="inline">Stage</code> unlocks.</div>
+        </div>
+      </div>
+
+      <div class="a-card" data-a="7" style="--row:2">
+        <div class="a-badge">A7</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes, that sounds good.”</div>
+          <div class="a-note">Show <code class="inline">×</code> instead of <code class="inline">← Commands</code>; close on re-click / <code class="inline">Escape</code> / backdrop; restore <code class="inline">Session Focus</code>.</div>
+        </div>
+      </div>
+
+      <div class="a-card" data-a="8" style="--row:3">
+        <div class="a-badge">A8</div>
+        <div class="a-text-wrap">
+          <div class="a-quote">“Yes.”</div>
+          <div class="a-note">Keep <code class="inline">GLOSSARY.md</code> clean and record <code class="inline">docs/adr/0005-windowed-header-bar-above-stage.md</code>.</div>
+        </div>
+      </div>
+    </div>
+
+    <svg class="arrow-svg" data-arrow-svg aria-hidden="true"></svg>
+  </div>
+</div>
+
+<!-- Edge Case Spotlight Callout (Step 6) -->
+<div class="edge-banner" data-edge-banner data-open="false">
+  <div>
+    <span class="edge-banner-tag">Why Grilling Matters · Catching Subtle Edge Cases</span>
+    <h4>Disabling the Settings icon during <code class="inline" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.2)">Preflight</code></h4>
+    <p>
+      Because keybinding IPC handlers are already active at startup, the agent initially suggested keeping Settings enabled during <code class="inline" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.2)">Preflight</code>. Question Q6 exposed that state-lifecycle edge case early — so the gear icon stays cleanly locked until the <code class="inline" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.2)">Stage</code> mounts.
+    </p>
+  </div>
+  <div class="edge-mini-demo">
+    <div class="mini-bar">
+      <div class="mini-lights">
+        <span style="background:#ff5f57"></span>
+        <span style="background:#febc2e"></span>
+        <span style="background:#28c840"></span>
+      </div>
+      <span>Preflight Gate (Locked)</span>
+      <span class="mini-gear disabled">⚙ Disabled</span>
+    </div>
+    <div class="mini-bar">
+      <div class="mini-lights">
+        <span style="background:#ff5f57"></span>
+        <span style="background:#febc2e"></span>
+        <span style="background:#28c840"></span>
+      </div>
+      <span>Stage Unlocked</span>
+      <span class="mini-gear enabled">⚙ Ready</span>
+    </div>
+  </div>
+</div>
+
+<!-- Question Modal -->
+<div class="modal-backdrop" data-q-modal data-open="false" role="dialog" aria-label="Question Details">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div class="modal-header-left">
+        <span class="q-badge" data-modal-qnum>❓ Q5</span>
+        <span class="modal-title" data-modal-title>Title</span>
+      </div>
+      <span class="modal-progress" data-modal-progress>1 of 4</span>
+    </div>
+    <div class="modal-body" data-modal-body></div>
+    <div class="modal-footer">
+      <div class="step-dots" data-modal-dots>
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <span data-modal-hint>Next → Next Question</span>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const QUESTIONS = [
+  {
+    id: "Q5",
+    title: "Header bar contents & non-macOS window controls",
+    prompt: "Inside the ~38px windowed top bar, I propose this minimal layout:",
+    bullets: [
+      "<strong>Left:</strong> Space for macOS native traffic lights (vertically centered) on <code class=\"inline\">darwin</code>.",
+      "<strong>Center:</strong> Active <code class=\"inline\">Deck</code> title (falling back to <code class=\"inline\">\"Presentor\"</code>) inside a draggable <code class=\"inline\">-webkit-app-region: drag</code> bar.",
+      "<strong>Right:</strong> Only the Settings gear icon button, plus minimize / maximize / close buttons on Linux &amp; Windows (<code class=\"inline\">frame: false</code>).",
+    ],
+    proposed:
+      "<strong>➡️ Proposed:</strong> Keep the bar minimal (<code class=\"inline\">Deck</code> title + Settings gear icon, plus custom min/max/close buttons on Linux/Windows).",
+  },
+  {
+    id: "Q6",
+    title: "Settings icon during Preflight",
+    prompt:
+      'Because the header bar is visible during <code class="inline">Preflight</code> (before the <code class="inline">Stage</code> unlocks), should clicking the Settings gear icon <strong>also open Keybinding Settings during Preflight</strong>, or should the button be hidden/disabled until the <code class="inline">Stage</code> mounts? (Keybinding IPC handlers are already active at startup.)',
+    proposed:
+      "<strong>➡️ Agent Proposed:</strong> Keep the Settings icon enabled during <code class=\"inline\">Preflight</code> as well as on the <code class=\"inline\">Stage</code>.",
+  },
+  {
+    id: "Q7",
+    title: "Standalone Settings modal controls & focus restoration",
+    prompt: "When opened from the top-right Settings icon rather than <code class=\"inline\">Cmd+K</code>:",
+    bullets: [
+      'Show a <code class="inline">×</code> close button in the modal header instead of <code class="inline">← Commands</code> (keeping <code class="inline">Reset Defaults</code>), and allow <code class="inline">Escape</code>, backdrop click, or re-clicking the gear icon to close it.',
+      'If a <code class="inline">Session</code> iframe held focus, pause <code class="inline">Session Focus</code> while open and restore focus to that <code class="inline">Session</code> on close.',
+    ],
+    proposed:
+      "<strong>➡️ Proposed:</strong> Show <code class=\"inline\">×</code> instead of <code class=\"inline\">← Commands</code>, toggle/close cleanly, and restore prior <code class=\"inline\">Stage</code>/<code class=\"inline\">Session</code> focus.",
+  },
+  {
+    id: "Q8",
+    title: "Domain documentation (GLOSSARY.md & ADR)",
+    prompt:
+      '<code class="inline">GLOSSARY.md</code> already defines <code class="inline">Stage</code>, <code class="inline">Deck</code>, and <code class="inline">Preflight</code> accurately and shouldn’t be cluttered with generic UI terms. However, creating <code class="inline">docs/adr/0005-windowed-header-bar-above-stage.md</code> captures <em>why</em> Presentor uses an integrated header bar above the <code class="inline">Stage</code> while staying chromeless in full screen. Should I record that ADR?',
+    proposed:
+      "<strong>➡️ Proposed:</strong> Leave <code class=\"inline\">GLOSSARY.md</code> unchanged and add ADR 0005 once we confirm the full design.",
+  },
+];
+
+export default function (scene) {
+  const root = scene.root;
+  const board = root.querySelector("[data-board]");
+  const qStack = root.querySelector("[data-q-stack]");
+  const aStack = root.querySelector("[data-a-stack]");
+  const svg = root.querySelector("[data-arrow-svg]");
+  const statusEl = root.querySelector("[data-round-status]");
+  const edgeBanner = root.querySelector("[data-edge-banner]");
+
+  const modal = root.querySelector("[data-q-modal]");
+  const qNumEl = root.querySelector("[data-modal-qnum]");
+  const qTitleEl = root.querySelector("[data-modal-title]");
+  const qProgressEl = root.querySelector("[data-modal-progress]");
+  const qBodyEl = root.querySelector("[data-modal-body]");
+  const dots = [...root.querySelectorAll("[data-modal-dots] i")];
+  const hintEl = root.querySelector("[data-modal-hint]");
+
+  const qCards = [...root.querySelectorAll(".q-card")];
+  const q6Card = root.querySelector('[data-q="6"]');
+
+  function getOffsetRelativeTo(el, ancestor) {
+    let x = 0;
+    let y = 0;
+    let cur = el;
+    while (cur && cur !== ancestor) {
+      x += cur.offsetLeft || 0;
+      y += cur.offsetTop || 0;
+      cur = cur.offsetParent;
+    }
+    return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+  }
+
+  function drawArrows() {
+    const bw = board.clientWidth;
+    const bh = board.clientHeight;
+    if (!bw || !bh) return;
+    svg.setAttribute("viewBox", `0 0 ${bw} ${bh}`);
+    svg.innerHTML = "";
+    const ns = "http://www.w3.org/2000/svg";
+
+    for (let i = 0; i < 4; i++) {
+      const qCard = qStack.children[i];
+      const aCard = aStack.children[i];
+      if (!qCard || !aCard) continue;
+
+      const isOverride = i === 1;
+      const qBox = getOffsetRelativeTo(qCard, board);
+      const aBox = getOffsetRelativeTo(aCard, board);
+      const x1 = qBox.x + qBox.w + 4;
+      const y1 = qBox.y + qBox.h / 2;
+      const x2 = aBox.x - 8;
+      const y2 = aBox.y + aBox.h / 2;
+      const span = Math.max(40, x2 - x1);
+
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("class", isOverride ? "arrow-path is-override" : "arrow-path");
+      path.style.setProperty("--row", String(i));
+      path.setAttribute(
+        "d",
+        `M ${x1} ${y1} C ${x1 + span * 0.45} ${y1}, ${x2 - span * 0.45} ${y2}, ${x2} ${y2}`,
+      );
+      svg.appendChild(path);
+
+      const len = typeof path.getTotalLength === "function" ? Math.ceil(path.getTotalLength()) : 200;
+      path.style.setProperty("--len", String(len));
+
+      const head = document.createElementNS(ns, "path");
+      head.setAttribute("class", isOverride ? "arrow-head is-override" : "arrow-head");
+      head.style.setProperty("--row", String(i));
+      head.setAttribute("d", `M ${x2 - 11} ${y2 - 7} L ${x2} ${y2} L ${x2 - 11} ${y2 + 7}`);
+      svg.appendChild(head);
+    }
+  }
+
+  function applyStep(step) {
+    drawArrows();
+
+    const showingAnswers = step >= 5;
+    const spotlightEdge = step >= 6;
+    const modalIdx = step >= 1 && step <= 4 ? step - 1 : -1;
+
+    board.classList.toggle("show-answers", showingAnswers);
+    board.classList.toggle("spotlight-edge", spotlightEdge);
+    q6Card.classList.toggle("is-edge-case", spotlightEdge);
+    edgeBanner.setAttribute("data-open", spotlightEdge ? "true" : "false");
+
+    qCards.forEach((card, idx) => {
+      if (showingAnswers) {
+        card.setAttribute("data-state", "answered");
+      } else if (idx === modalIdx) {
+        card.setAttribute("data-state", "active");
+      } else if (modalIdx > idx) {
+        card.setAttribute("data-state", "reviewed");
+      } else {
+        card.setAttribute("data-state", "idle");
+      }
+    });
+
+    if (modalIdx >= 0) {
+      const q = QUESTIONS[modalIdx];
+      qNumEl.textContent = `❓ ${q.id}`;
+      qTitleEl.innerHTML = q.title;
+      qProgressEl.textContent = `${modalIdx + 1} of ${QUESTIONS.length}`;
+      const bulletsHtml = q.bullets
+        ? `<ul class="q-modal-options">${q.bullets.map((b) => `<li>${b}</li>`).join("")}</ul>`
+        : "";
+      qBodyEl.innerHTML = `
+        <p class="q-modal-prompt">${q.prompt}</p>
+        ${bulletsHtml}
+        <div class="q-modal-proposed">${q.proposed}</div>
+      `;
+      dots.forEach((dot, idx) => {
+        dot.classList.toggle("active", idx === modalIdx);
+        dot.classList.toggle("done", idx < modalIdx);
+      });
+      hintEl.textContent =
+        modalIdx === QUESTIONS.length - 1 ? "Next → Reveal All Answers" : "Next → Next Question";
+      modal.setAttribute("data-open", "true");
+      statusEl.textContent = `Inspecting ${q.id} of 4`;
+    } else {
+      modal.setAttribute("data-open", "false");
+      statusEl.textContent = spotlightEdge
+        ? "Edge Case Spotlight · Q6"
+        : showingAnswers
+          ? "4 / 4 answered"
+          : "0 / 4 reviewed";
+    }
+  }
+
+  drawArrows();
+  applyStep(0);
+
+  for (let s = 1; s <= 6; s++) {
+    scene.step({
+      title:
+        s <= 4
+          ? `Inspect Q${s + 4}`
+          : s === 5
+            ? "Reveal Round 2 answers"
+            : "Spotlight Q6 Preflight edge case",
+      enter: () => applyStep(s),
+      back: () => applyStep(s - 1),
+    });
+  }
+}
+</script>

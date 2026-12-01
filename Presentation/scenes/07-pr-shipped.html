@@ -1,0 +1,84 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+
+<div class="scene-wrap">
+  <div class="scene-top anim-rise" style="--d:0">
+    <div>
+      <div class="eyebrow"><span class="dot"></span>Step 04 · Implemented &amp; Verified</div>
+      <h2>The Shipped Result on <code class="inline">feat/windowed-header-and-settings</code></h2>
+    </div>
+    <span class="page-badge">PR · +2,331 / −81</span>
+  </div>
+
+  <div class="pr-layout">
+    <div class="pr-banner-card anim-rise" style="--d:1">
+      <img data-pr-img alt="Pull Request Feat/windowed header and settings (+2,331 -81)" />
+      <div class="pr-metrics">
+        <div class="metric-chip">
+          <b>38px Bar</b>
+          <span>Clears traffic lights</span>
+        </div>
+        <div class="metric-chip">
+          <b>ADR-0005</b>
+          <span>Chromeless in Full Screen</span>
+        </div>
+        <div class="metric-chip">
+          <b>Settings UI</b>
+          <span>Reuses Cmd+K editor</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="compare-grid">
+      <div class="screenshot-frame anim-rise" style="--d:2">
+        <div class="frame-caption">
+          <span><strong>Fix.png</strong> — Header Bar Above Stage</span>
+          <span style="color:var(--sage);font-weight:600">✓ Zero overlap + Top-right Gear</span>
+        </div>
+        <div class="frame-img-box">
+          <img data-fix-img alt="Presentor Tracer Deck after fix with 38px windowed header bar and Settings icon" />
+        </div>
+      </div>
+
+      <div class="screenshot-frame frag" data-f="1">
+        <div class="frame-caption">
+          <span><strong>Settings.png</strong> — Standalone Keybinding Settings Modal</span>
+          <span style="color:var(--coral-deep);font-weight:600">✓ × Close · Record · Reset Defaults</span>
+        </div>
+        <div class="frame-img-box">
+          <img data-settings-img alt="Standalone Keybinding Settings modal opened from top-right header Settings icon" />
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import prImg from "../assets/pr.js";
+import fixImg from "../assets/fix.js";
+import settingsImg from "../assets/settings.js";
+
+export default function (scene) {
+  const root = scene.root;
+  const prEl = root.querySelector("[data-pr-img]");
+  const fixEl = root.querySelector("[data-fix-img]");
+  const settingsEl = root.querySelector("[data-settings-img]");
+  if (prEl) prEl.src = prImg;
+  if (fixEl) fixEl.src = fixImg;
+  if (settingsEl) settingsEl.src = settingsImg;
+
+  const settingsCard = root.querySelector("[data-f='1']");
+  const apply = (step) => {
+    settingsCard.classList.toggle("on", step >= 1);
+  };
+
+  apply(0);
+  scene.step({
+    title: "Reveal Settings modal screenshot",
+    enter: () => apply(1),
+    back: () => apply(0),
+  });
+}
+</script>

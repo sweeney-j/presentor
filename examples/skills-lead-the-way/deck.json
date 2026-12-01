@@ -1,0 +1,45 @@
+{
+  "title": "Skills lead the way",
+  "stage": {
+    "width": 1600,
+    "height": 900
+  },
+  "scenes": [
+    {
+      "id": "scene-01",
+      "src": "scenes/scene-01.html"
+    },
+    {
+      "id": "scene-02",
+      "src": "scenes/scene-02.html"
+    },
+    {
+      "id": "scene-03",
+      "src": "scenes/scene-03.html"
+    },
+    {
+      "id": "scene-04",
+      "src": "scenes/scene-04.html"
+    },
+    {
+      "id": "scene-05",
+      "src": "scenes/scene-05.html"
+    },
+    {
+      "id": "scene-06",
+      "src": "scenes/scene-06.html"
+    },
+    {
+      "id": "scene-07",
+      "src": "scenes/scene-07.html"
+    },
+    {
+      "id": "scene-08",
+      "src": "scenes/scene-08.html"
+    },
+    {
+      "id": "scene-09",
+      "src": "scenes/scene-09.html"
+    }
+  ]
+}

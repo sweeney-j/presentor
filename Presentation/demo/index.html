@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Presentor Nested Live Demo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #f4efe3;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Avoid Chromium OOPIF backdrop-filter RenderPass blur & default focus ring on nested modal */
+      .presentor-palette-backdrop {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        background: rgba(2, 6, 23, 0.72) !important;
+        padding: 28px 20px 20px !important;
+      }
+
+      .presentor-palette-dialog:focus {
+        outline: none !important;
+      }
+
+      /* Lush green hillside desktop backdrop echoing the Before/Fix screenshots */
+      .desktop-surface {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 14px;
+        border: 1.5px solid #c8bea9;
+        overflow: hidden;
+        background:
+          radial-gradient(900px 440px at 18% 12%, rgba(163, 217, 119, 0.42), transparent 62%),
+          radial-gradient(880px 520px at 84% 28%, rgba(74, 152, 86, 0.55), transparent 65%),
+          repeating-linear-gradient(
+            -8deg,
+            #2f5d2f 0px,
+            #2f5d2f 18px,
+            #3b7336 18px,
+            #3b7336 34px,
+            #244a26 34px,
+            #244a26 48px
+          );
+      }
+
+      .desktop-surface::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(12, 22, 14, 0.18) 0%, rgba(8, 16, 10, 0.42) 100%);
+        pointer-events: none;
+      }
+
+      .mac-menubar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 26px;
+        z-index: 4;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: rgba(15, 23, 20, 0.82);
+        color: rgba(248, 250, 252, 0.94);
+        font-size: 12px;
+        font-weight: 500;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .desktop-surface[data-fullscreen="true"] .mac-menubar,
+      .desktop-surface[data-fullscreen="true"] .demo-dock {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .mac-menubar-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .mac-menubar-left strong {
+        font-weight: 700;
+      }
+
+      .desktop-workspace {
+        position: absolute;
+        inset: 26px 0 54px 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px 16px;
+      }
+
+      .desktop-surface[data-fullscreen="true"] .desktop-workspace {
+        inset: 0;
+        padding: 0;
+      }
+
+      /* Simulated Electron BrowserWindow hosting the real Presentor StageShell */
+      .app-window {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #000000;
+        box-shadow:
+          0 20px 54px rgba(0, 0, 0, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.16);
+        transition:
+          width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+          height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+          border-radius 200ms ease,
+          opacity 200ms ease,
+          transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .desktop-surface[data-maximized="true"]:not([data-fullscreen="true"]) .app-window {
+        width: 100% !important;
+        height: 100% !important;
+        border-radius: 8px;
+      }
+
+      .desktop-surface[data-fullscreen="true"] .app-window {
+        width: 100% !important;
+        height: 100% !important;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      .desktop-surface[data-minimized="true"] .app-window {
+        opacity: 0;
+        transform: translateY(140px) scale(0.72);
+        pointer-events: none;
+      }
+
+      .window-host {
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Native macOS traffic lights matching Electron trafficLightPosition { x: 14, y: 11 } */
+      .mac-traffic-lights {
+        position: absolute;
+        left: 14px;
+        top: 12px;
+        z-index: 30;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .desktop-surface[data-platform="linux"] .mac-traffic-lights,
+      .desktop-surface[data-fullscreen="true"] .mac-traffic-lights {
+        display: none;
+      }
+
+      .tl-btn {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 0.5px solid rgba(0, 0, 0, 0.25);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+        font-size: 9px;
+        font-weight: 800;
+        line-height: 1;
+        color: transparent;
+        transition: color 120ms ease, filter 120ms ease;
+      }
+
+      .mac-traffic-lights:hover .tl-btn {
+        color: rgba(0, 0, 0, 0.65);
+      }
+
+      .tl-btn:hover {
+        filter: brightness(1.08);
+      }
+
+      .tl-close {
+        background: #ff5f57;
+      }
+
+      .tl-min {
+        background: #febc2e;
+      }
+
+      .tl-full {
+        background: #28c840;
+      }
+
+      /* Subtle exit-fullscreen pill on top-right when fullscreen */
+      .fs-exit-pill {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        z-index: 40;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(15, 23, 42, 0.78);
+        backdrop-filter: blur(8px);
+        color: #f8fafc;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        opacity: 0.35;
+        transition: opacity 150ms ease;
+      }
+
+      .fs-exit-pill:hover {
+        opacity: 1;
+      }
+
+      .desktop-surface[data-fullscreen="true"] .fs-exit-pill {
+        display: inline-flex;
+      }
+
+      /* Floating Dock for interactive demo controls */
+      .demo-dock {
+        position: absolute;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        z-index: 20;
+        height: 44px;
+        padding: 0 12px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #e2e8f0;
+        font-size: 12px;
+        white-space: nowrap;
+        transition: opacity 200ms ease;
+      }
+
+      .dock-group {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .dock-sep {
+        width: 1px;
+        height: 22px;
+        background: rgba(148, 163, 184, 0.26);
+        margin: 0 4px;
+      }
+
+      .dock-btn {
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: rgba(30, 41, 59, 0.85);
+        color: #e2e8f0;
+        padding: 5px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+
+      .dock-btn:hover {
+        background: #334155;
+        color: #ffffff;
+      }
+
+      .dock-btn[data-active="true"] {
+        background: #d97757;
+        border-color: #d97757;
+        color: #ffffff;
+      }
+
+      .dock-btn.warn[data-active="true"] {
+        background: #b45309;
+        border-color: #f59e0b;
+      }
+
+      .dock-step-readout {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #94a3b8;
+        min-width: 72px;
+        text-align: center;
+      }
+
+      .restore-banner {
+        position: absolute;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        color: #f8fafc;
+        z-index: 6;
+      }
+
+      .desktop-surface[data-minimized="true"] .restore-banner {
+        display: flex;
+      }
+
+      .restore-banner button {
+        border: 1px solid #d97757;
+        background: #d97757;
+        color: #ffffff;
+        padding: 9px 18px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="desktop-surface" data-desktop data-platform="darwin" data-fullscreen="false" data-maximized="false" data-minimized="false">
+      <div class="mac-menubar">
+        <div class="mac-menubar-left">
+          <span></span>
+          <strong>Presentor</strong>
+          <span>File</span>
+          <span>Edit</span>
+          <span>View</span>
+          <span>Window</span>
+        </div>
+        <span data-menubar-status>Windowed Mode · 38px Header Active</span>
+      </div>
+
+      <div class="desktop-workspace">
+        <div class="restore-banner">
+          <p>Window minimized / closed inside simulated desktop</p>
+          <button type="button" data-restore-window>Reopen Presentor Window</button>
+        </div>
+
+        <div class="app-window" data-app-window>
+          <div class="mac-traffic-lights" aria-label="macOS Window Controls">
+            <button type="button" class="tl-btn tl-close" data-tl="close" title="Close window">×</button>
+            <button type="button" class="tl-btn tl-min" data-tl="minimize" title="Minimize window">−</button>
+            <button type="button" class="tl-btn tl-full" data-tl="fullscreen" title="Toggle Full Screen (Green Light)">⤢</button>
+          </div>
+
+          <button type="button" class="fs-exit-pill" data-exit-fs title="Exit Full Screen (F)">
+            Exit Full Screen (F)
+          </button>
+
+          <div class="window-host" data-window-host></div>
+        </div>
+      </div>
+
+      <div class="demo-dock" role="toolbar" aria-label="Nested Presentor Demo Controls">
+        <div class="dock-group">
+          <button type="button" class="dock-btn" data-deck-btn="skills" data-active="true">Skills lead the way</button>
+          <button type="button" class="dock-btn" data-deck-btn="tracer" data-active="false">Tracer Deck</button>
+        </div>
+
+        <div class="dock-sep"></div>
+
+        <div class="dock-group">
+          <button type="button" class="dock-btn warn" data-preflight-toggle data-active="false">Simulate Preflight</button>
+          <button type="button" class="dock-btn" data-platform-btn="darwin" data-active="true">macOS</button>
+          <button type="button" class="dock-btn" data-platform-btn="linux" data-active="false">Linux/Win</button>
+        </div>
+
+        <div class="dock-sep"></div>
+
+        <div class="dock-group">
+          <button type="button" class="dock-btn" data-open-palette>Cmd+K Palette</button>
+          <button type="button" class="dock-btn" data-step-prev>◀</button>
+          <span class="dock-step-readout" data-step-readout>Step 1 / 1</span>
+          <button type="button" class="dock-btn" data-step-next>▶</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

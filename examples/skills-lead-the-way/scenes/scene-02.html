@@ -1,0 +1,72 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../styles.css">
+<div class="slide-root">
+
+    <h2>An implementation is only as good as the spec behind it</h2>
+    <p class="body quiet" style="margin-top:28px">As more engineering work goes to AI agents, aligning on the specification becomes the work that matters most.</p>
+    <div class="ceiling">
+      <div class="ceil-line frag" data-f="4" data-t="draw" style="bottom:calc(60% + 52px)"><span class="hand">the agent can’t build past this line</span></div>
+      <div class="col frag" data-f="1" style="--h:72%"><div class="fill"></div><label>How well we understand it</label></div>
+      <div class="col frag" data-f="2" style="--h:60%"><div class="fill"></div><label>How well we communicate it</label></div>
+      <div class="col capped frag" data-f="3" style="--h:60%"><div class="fill"></div><label>What gets built</label></div>
+    </div>
+  
+</div>
+<script type="module">
+export default function (scene) {
+  const root = scene.root;
+  root.querySelectorAll(".split").forEach((el) => {
+    if (el.dataset.splitDone) return;
+    el.dataset.splitDone = "1";
+    let wi = 0;
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        const frag = document.createDocumentFragment();
+        node.textContent.split(/(\s+)/).forEach((part) => {
+          if (!part) return;
+          if (/^\s+$/.test(part)) frag.appendChild(document.createTextNode(part));
+          else {
+            const span = document.createElement("span");
+            span.className = "w";
+            span.style.setProperty("--wi", String(wi++));
+            span.textContent = part;
+            frag.appendChild(span);
+          }
+        });
+        node.replaceWith(frag);
+      } else if (node.nodeType === 1) {
+        [...node.childNodes].forEach(walk);
+      }
+    };
+    walk(el);
+  });
+
+  const maxStep = Math.max(
+    0,
+    ...[...root.querySelectorAll("[data-f], [data-mk]")].map((el) =>
+      Number(el.dataset.f ?? el.dataset.mk ?? 0)
+    )
+  );
+
+  const applyStep = (step) => {
+    root.querySelectorAll("[data-f]").forEach((el) => {
+      el.classList.toggle("on", step >= Number(el.dataset.f));
+    });
+    root.querySelectorAll("[data-mk]").forEach((el) => {
+      el.classList.toggle("on", step >= Number(el.dataset.mk));
+    });
+    const capped = root.querySelector(".col.capped");
+    if (capped) capped.classList.toggle("hit", step >= 4);
+  };
+
+  applyStep(0);
+  for (let s = 1; s <= maxStep; s++) {
+    scene.step({
+      enter: () => applyStep(s),
+      back: () => applyStep(s - 1),
+    });
+  }
+}
+</script>
