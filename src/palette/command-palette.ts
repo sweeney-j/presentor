@@ -248,9 +248,20 @@ const COMMAND_PALETTE_CSS = `
   background: #0369a1;
   color: #ffffff;
 }
+
+.presentor-settings-close {
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 9px;
+}
 `;
 
 export type PaletteViewMode = "commands" | "settings";
+
+export interface MountCommandPaletteOptions {
+  readonly initialMode?: PaletteViewMode;
+  readonly standaloneSettings?: boolean;
+}
 
 export type PaletteCommandKind =
   | "scene"
@@ -318,6 +329,7 @@ export interface CommandPaletteCallbacks {
 export interface MountedCommandPalette {
   readonly element: HTMLElement;
   readonly viewMode: PaletteViewMode;
+  readonly standaloneSettings: boolean;
   openSettingsView(): void;
   openCommandsView(): void;
   refresh(): void;
@@ -356,10 +368,18 @@ function buildKeybindingUpdate(
 export function mountCommandPalette(
   hostViewport: HTMLElement,
   callbacks: CommandPaletteCallbacks,
-  initialMode: PaletteViewMode = "commands",
+  initialModeOrOptions: PaletteViewMode | MountCommandPaletteOptions = "commands",
 ): MountedCommandPalette {
   const doc = hostViewport.ownerDocument;
-  let viewMode: PaletteViewMode = initialMode;
+  const standaloneSettings =
+    typeof initialModeOrOptions === "object"
+      ? Boolean(initialModeOrOptions.standaloneSettings)
+      : false;
+  let viewMode: PaletteViewMode = standaloneSettings
+    ? "settings"
+    : typeof initialModeOrOptions === "string"
+      ? initialModeOrOptions
+      : (initialModeOrOptions.initialMode ?? "commands");
   let query = "";
   let selectedIndex = 0;
   let recordingTarget: KeybindingTarget | null = null;
@@ -367,7 +387,12 @@ export function mountCommandPalette(
 
   const backdropEl = doc.createElement("div");
   backdropEl.className = "presentor-palette-backdrop";
-  backdropEl.setAttribute("data-presentor-palette", "");
+  if (standaloneSettings) {
+    backdropEl.setAttribute("data-presentor-settings-modal", "");
+  } else {
+    backdropEl.setAttribute("data-presentor-palette", "");
+  }
+  backdropEl.setAttribute("data-standalone-settings", standaloneSettings ? "true" : "false");
   backdropEl.setAttribute("data-palette-view", viewMode);
 
   const styleEl = doc.createElement("style");
@@ -377,9 +402,13 @@ export function mountCommandPalette(
 
   const dialogEl = doc.createElement("div");
   dialogEl.className = "presentor-palette-dialog";
+  dialogEl.tabIndex = -1;
   dialogEl.setAttribute("data-presentor-palette-dialog", "");
   dialogEl.setAttribute("role", "dialog");
-  dialogEl.setAttribute("aria-label", "Presenter Command Palette");
+  dialogEl.setAttribute(
+    "aria-label",
+    standaloneSettings ? "Keybinding Settings" : "Presenter Command Palette",
+  );
   backdropEl.appendChild(dialogEl);
 
   backdropEl.addEventListener("click", (event) => {
@@ -428,6 +457,17 @@ export function mountCommandPalette(
         render();
       }
     });
+  });
+
+  const closeBtn = doc.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "presentor-settings-btn presentor-settings-close";
+  closeBtn.setAttribute("data-settings-close", "");
+  closeBtn.setAttribute("aria-label", "Close Settings");
+  closeBtn.title = "Close Settings";
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => {
+    callbacks.onClose();
   });
 
   const listEl = doc.createElement("div");
@@ -835,6 +875,9 @@ export function mountCommandPalette(
           recordingTarget = target;
         }
         render();
+        if (recordingTarget !== null) {
+          dialogEl.focus({ preventScroll: true });
+        }
       });
 
       controlsWrap.appendChild(chordInput);
@@ -891,9 +934,14 @@ export function mountCommandPalette(
       if (listEl.isConnected) {
         listEl.remove();
       }
-      headerEl.appendChild(backBtn);
+      if (!standaloneSettings) {
+        headerEl.appendChild(backBtn);
+      }
       headerEl.appendChild(settingsTitleEl);
       headerEl.appendChild(resetDefaultsBtn);
+      if (standaloneSettings) {
+        headerEl.appendChild(closeBtn);
+      }
       if (!settingsBodyEl.isConnected) {
         dialogEl.appendChild(settingsBodyEl);
       }
@@ -1028,6 +1076,8 @@ export function mountCommandPalette(
   hostViewport.appendChild(backdropEl);
   if (viewMode === "commands") {
     searchInput.focus({ preventScroll: true });
+  } else {
+    dialogEl.focus({ preventScroll: true });
   }
 
   return {
@@ -1037,12 +1087,19 @@ export function mountCommandPalette(
     get viewMode() {
       return viewMode;
     },
+    get standaloneSettings() {
+      return standaloneSettings;
+    },
     openSettingsView() {
       viewMode = "settings";
       recordingTarget = null;
       render();
+      dialogEl.focus({ preventScroll: true });
     },
     openCommandsView() {
+      if (standaloneSettings) {
+        return;
+      }
       viewMode = "commands";
       recordingTarget = null;
       render();

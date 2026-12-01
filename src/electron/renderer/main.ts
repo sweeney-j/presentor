@@ -104,6 +104,9 @@ async function bootStageRenderer(): Promise<void> {
     fullscreen: initialFullscreen,
     stageLocked: true,
     platform: host.platform,
+    onToggleSettings: () => {
+      stageController?.toggleSettings();
+    },
   });
 
   function getContentViewport(): StageDimensions {
@@ -216,6 +219,7 @@ async function bootStageRenderer(): Promise<void> {
             }
           },
           onStateChange: () => {
+            shell.setSettingsOpen(Boolean(stageController?.settingsOpen));
             publishPresenterSnapshot();
           },
         });
@@ -270,8 +274,9 @@ async function bootStageRenderer(): Promise<void> {
     if (!stageController) {
       return;
     }
-    if (stageController.paletteOpen && action !== "openPalette") {
+    if ((stageController.paletteOpen || stageController.settingsOpen) && action !== "openPalette") {
       stageController.closePalette();
+      stageController.closeSettings();
     }
     stageController.executeKeyAction(action);
   });

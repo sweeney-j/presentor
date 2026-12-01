@@ -36,6 +36,7 @@ export {
   mountCommandPalette,
   type CommandPaletteCallbacks,
   type CommandPaletteContextSnapshot,
+  type MountCommandPaletteOptions,
   type MountedCommandPalette,
   type PaletteCommandDescriptor,
   type PaletteCommandKind,

@@ -147,6 +147,11 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
       expect(preflightLayout.headerHeight).toBe(38);
       expect(preflightLayout.viewportTop).toBeGreaterThanOrEqual(preflightLayout.headerBottom);
       expect(preflightLayout.gateTop).toBeGreaterThanOrEqual(preflightLayout.headerBottom);
+      const preflightSettingsBtn = page.locator("[data-presentor-header-settings]");
+      await expect(preflightSettingsBtn).toBeVisible();
+      await expect(preflightSettingsBtn).toBeDisabled();
+      await preflightSettingsBtn.click({ force: true });
+      await expect(page.locator("[data-presentor-settings-modal]")).toHaveCount(0);
       await expect(page.locator("[data-presentor-preflight-logs]")).toContainText(
         "PreflightBlocked: seed flag missing",
       );
@@ -168,9 +173,19 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
         "true",
       );
       await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
+      await expect(preflightSettingsBtn).toBeEnabled();
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText(
         "Unlocked Electron Stage",
       );
+
+      // Exit fullscreen to windowed mode -> Settings gear button is visible, enabled, and opens standalone Settings modal
+      await page.keyboard.press("f");
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(preflightSettingsBtn).toBeEnabled();
+      await preflightSettingsBtn.click();
+      await expect(page.locator("[data-presentor-settings-modal]")).toBeVisible();
+      await page.locator("[data-settings-close]").click();
+      await expect(page.locator("[data-presentor-settings-modal]")).toHaveCount(0);
 
       grandchildPid = Number(
         (await fs.readFile(path.join(deckDir, "server.pid"), "utf8")).trim(),

@@ -80,6 +80,37 @@ const STAGE_SHELL_CSS = `
   -webkit-app-region: no-drag;
 }
 
+.presentor-header-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.presentor-header-settings-btn:hover:not(:disabled) {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+.presentor-header-settings-btn[data-active="true"]:not(:disabled) {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.presentor-header-settings-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .presentor-shell-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -94,7 +125,9 @@ export interface StageShellOptions {
   title?: string;
   fullscreen?: boolean;
   stageLocked?: boolean;
+  settingsOpen?: boolean;
   platform?: string;
+  onToggleSettings?: () => void;
 }
 
 export interface MountedStageShell {
@@ -104,15 +137,18 @@ export interface MountedStageShell {
   readonly headerLeftElement: HTMLElement;
   readonly headerRightElement: HTMLElement;
   readonly settingsSlotElement: HTMLElement;
+  readonly settingsButtonElement: HTMLButtonElement;
   readonly windowControlsSlotElement: HTMLElement;
   readonly contentElement: HTMLElement;
   readonly headerHeight: number;
   readonly fullscreen: boolean;
   readonly stageLocked: boolean;
+  readonly settingsOpen: boolean;
   readonly platform: string;
   setTitle(title?: string): void;
   setFullscreen(fullscreen: boolean): void;
   setStageLocked(locked: boolean): void;
+  setSettingsOpen(open: boolean): void;
   setPlatform(platform: string): void;
   computeContentViewport(windowWidth: number, windowHeight: number): StageDimensions;
   destroy(): void;
@@ -143,6 +179,7 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
   const doc = options.hostContainer.ownerDocument;
   let currentFullscreen = Boolean(options.fullscreen);
   let currentStageLocked = Boolean(options.stageLocked);
+  let currentSettingsOpen = Boolean(options.settingsOpen);
   let currentPlatform = options.platform ?? resolveDefaultPlatform();
 
   const shellEl = doc.createElement("div");
@@ -174,6 +211,23 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
   settingsSlotEl.className = "presentor-header-slot";
   settingsSlotEl.setAttribute("data-presentor-header-settings-slot", "");
 
+  const settingsBtnEl = doc.createElement("button");
+  settingsBtnEl.type = "button";
+  settingsBtnEl.className = "presentor-header-settings-btn";
+  settingsBtnEl.setAttribute("data-presentor-header-settings", "");
+  settingsBtnEl.setAttribute("aria-label", "Keybinding Settings");
+  settingsBtnEl.setAttribute("aria-haspopup", "dialog");
+  settingsBtnEl.title = "Keybinding Settings";
+  settingsBtnEl.innerHTML =
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+  settingsBtnEl.addEventListener("click", () => {
+    if (currentStageLocked) {
+      return;
+    }
+    options.onToggleSettings?.();
+  });
+  settingsSlotEl.appendChild(settingsBtnEl);
+
   const windowControlsSlotEl = doc.createElement("div");
   windowControlsSlotEl.className = "presentor-header-slot";
   windowControlsSlotEl.setAttribute("data-presentor-header-window-controls-slot", "");
@@ -191,11 +245,16 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
   function syncAttributes(): void {
     const fsVal = currentFullscreen ? "true" : "false";
     const lockedVal = currentStageLocked ? "true" : "false";
+    const settingsActiveVal = !currentStageLocked && currentSettingsOpen ? "true" : "false";
     shellEl.setAttribute("data-fullscreen", fsVal);
     shellEl.setAttribute("data-stage-locked", lockedVal);
     shellEl.setAttribute("data-platform", currentPlatform);
     headerBarEl.setAttribute("data-fullscreen", fsVal);
     headerBarEl.hidden = currentFullscreen;
+    settingsBtnEl.disabled = currentStageLocked;
+    settingsBtnEl.setAttribute("aria-disabled", lockedVal);
+    settingsBtnEl.setAttribute("data-active", settingsActiveVal);
+    settingsBtnEl.setAttribute("aria-expanded", settingsActiveVal);
   }
 
   function setTitle(title?: string): void {
@@ -209,6 +268,14 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
 
   function setStageLocked(locked: boolean): void {
     currentStageLocked = Boolean(locked);
+    if (currentStageLocked) {
+      currentSettingsOpen = false;
+    }
+    syncAttributes();
+  }
+
+  function setSettingsOpen(open: boolean): void {
+    currentSettingsOpen = Boolean(open);
     syncAttributes();
   }
 
@@ -247,6 +314,9 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     get settingsSlotElement() {
       return settingsSlotEl;
     },
+    get settingsButtonElement() {
+      return settingsBtnEl;
+    },
     get windowControlsSlotElement() {
       return windowControlsSlotEl;
     },
@@ -262,12 +332,16 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     get stageLocked() {
       return currentStageLocked;
     },
+    get settingsOpen() {
+      return currentSettingsOpen;
+    },
     get platform() {
       return currentPlatform;
     },
     setTitle,
     setFullscreen,
     setStageLocked,
+    setSettingsOpen,
     setPlatform,
     computeContentViewport,
     destroy() {

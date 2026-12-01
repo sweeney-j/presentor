@@ -8,6 +8,7 @@ import {
 } from "../keybindings/keybindings.js";
 import {
   mountCommandPalette,
+  type MountCommandPaletteOptions,
   type MountedCommandPalette,
   type PaletteViewMode,
 } from "../palette/command-palette.js";
@@ -312,9 +313,11 @@ export interface MountedStageController {
   readonly stageElement: HTMLElement;
   readonly sessionLayerElement: HTMLElement;
   readonly paletteElement: HTMLElement | null;
+  readonly settingsElement: HTMLElement | null;
   readonly focus: FocusState;
   readonly keybindings: ResolvedKeybindings;
   readonly paletteOpen: boolean;
+  readonly settingsOpen: boolean;
   readonly presenterViewOpen: boolean;
   readonly fullscreen: boolean;
   setKeybindings(next: ResolvedKeybindings): void;
@@ -352,6 +355,9 @@ export interface MountedStageController {
   openPalette(initialMode?: PaletteViewMode): void;
   closePalette(): void;
   togglePalette(): boolean;
+  openSettings(): void;
+  closeSettings(): void;
+  toggleSettings(): boolean;
   executeKeyAction(action: KeybindingAction): boolean;
   nextBookmark(): boolean;
   prevBookmark(): boolean;
@@ -714,11 +720,11 @@ export async function mountStage(
   let isBooting = true;
   let isDisengaging = false;
   let focusState: FocusState = { owner: "stage", sessionName: null };
-  let paletteOpen = false;
+  let activeModalMode: "closed" | "palette" | "settings" = "closed";
   let presenterViewOpen = Boolean(options.presenterViewOpen);
   let isFullscreen = Boolean(options.fullscreen);
   let mountedPalette: MountedCommandPalette | null = null;
-  let mountPaletteImpl: ((initialMode?: PaletteViewMode) => void) | null = null;
+  let mountPaletteImpl: ((paletteOptions?: MountCommandPaletteOptions) => void) | null = null;
 
   function notifyStateChanged(): void {
     if (!isBooting) {
@@ -728,9 +734,12 @@ export async function mountStage(
   }
 
   function syncPaletteAttributes(): void {
-    const val = paletteOpen ? "true" : "false";
-    stageEl.setAttribute("data-palette-open", val);
-    viewportEl.setAttribute("data-palette-open", val);
+    const paletteVal = activeModalMode === "palette" ? "true" : "false";
+    const settingsVal = activeModalMode === "settings" ? "true" : "false";
+    stageEl.setAttribute("data-palette-open", paletteVal);
+    viewportEl.setAttribute("data-palette-open", paletteVal);
+    stageEl.setAttribute("data-settings-open", settingsVal);
+    viewportEl.setAttribute("data-settings-open", settingsVal);
   }
 
   function syncFullscreenAttributes(): void {
@@ -739,27 +748,11 @@ export async function mountStage(
     viewportEl.setAttribute("data-fullscreen", val);
   }
 
-  function openPalette(initialMode: PaletteViewMode = "commands"): void {
-    if (paletteOpen && mountedPalette) {
-      if (initialMode === "settings") {
-        mountedPalette.openSettingsView();
-      } else {
-        mountedPalette.openCommandsView();
-      }
+  function closeModal(): void {
+    if (activeModalMode === "closed" && !mountedPalette) {
       return;
     }
-    paletteOpen = true;
-    syncPaletteAttributes();
-    options.onFocusHostSurface?.();
-    mountPaletteImpl?.(initialMode);
-    options.onStateChange?.();
-  }
-
-  function closePalette(): void {
-    if (!paletteOpen && !mountedPalette) {
-      return;
-    }
-    paletteOpen = false;
+    activeModalMode = "closed";
     syncPaletteAttributes();
     mountedPalette?.destroy();
     mountedPalette = null;
@@ -775,13 +768,77 @@ export async function mountStage(
     options.onStateChange?.();
   }
 
+  function openPalette(initialMode: PaletteViewMode = "commands"): void {
+    if (activeModalMode === "palette" && mountedPalette) {
+      if (initialMode === "settings") {
+        mountedPalette.openSettingsView();
+      } else {
+        mountedPalette.openCommandsView();
+      }
+      return;
+    }
+    const wasClosed = activeModalMode === "closed";
+    if (mountedPalette) {
+      mountedPalette.destroy();
+      mountedPalette = null;
+    }
+    activeModalMode = "palette";
+    syncPaletteAttributes();
+    if (wasClosed) {
+      options.onFocusHostSurface?.();
+    }
+    mountPaletteImpl?.({ initialMode, standaloneSettings: false });
+    options.onStateChange?.();
+  }
+
+  function closePalette(): void {
+    if (activeModalMode !== "palette") {
+      return;
+    }
+    closeModal();
+  }
+
   function togglePalette(): boolean {
-    if (paletteOpen) {
-      closePalette();
+    if (activeModalMode !== "closed") {
+      closeModal();
     } else {
       openPalette();
     }
-    return paletteOpen;
+    return activeModalMode === "palette";
+  }
+
+  function openSettings(): void {
+    if (activeModalMode === "settings" && mountedPalette) {
+      return;
+    }
+    const wasClosed = activeModalMode === "closed";
+    if (mountedPalette) {
+      mountedPalette.destroy();
+      mountedPalette = null;
+    }
+    activeModalMode = "settings";
+    syncPaletteAttributes();
+    if (wasClosed) {
+      options.onFocusHostSurface?.();
+    }
+    mountPaletteImpl?.({ initialMode: "settings", standaloneSettings: true });
+    options.onStateChange?.();
+  }
+
+  function closeSettings(): void {
+    if (activeModalMode !== "settings") {
+      return;
+    }
+    closeModal();
+  }
+
+  function toggleSettings(): boolean {
+    if (activeModalMode === "settings") {
+      closeSettings();
+    } else {
+      openSettings();
+    }
+    return activeModalMode === "settings";
   }
 
   function setKeybindings(next: ResolvedKeybindings): void {
@@ -1612,7 +1669,7 @@ export async function mountStage(
     if (targetEl.closest("[data-presentor-session-host]")) {
       return;
     }
-    if (targetEl.closest("[data-presentor-palette]")) {
+    if (targetEl.closest("[data-presentor-palette], [data-presentor-settings-modal]")) {
       return;
     }
     if (focusState.owner === "session") {
@@ -2287,7 +2344,7 @@ export async function mountStage(
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (paletteOpen && mountedPalette) {
+    if (activeModalMode !== "closed" && mountedPalette) {
       if (mountedPalette.handleKeyDown(event)) {
         return;
       }
@@ -2653,7 +2710,7 @@ export async function mountStage(
     };
   }
 
-  mountPaletteImpl = (initialMode: PaletteViewMode = "commands"): void => {
+  mountPaletteImpl = (paletteOptions: MountCommandPaletteOptions = {}): void => {
     mountedPalette = mountCommandPalette(
       viewportEl,
       {
@@ -2716,10 +2773,10 @@ export async function mountStage(
           }
         },
         onClose() {
-          closePalette();
+          closeModal();
         },
       },
-      initialMode,
+      paletteOptions,
     );
   };
 
@@ -2746,7 +2803,10 @@ export async function mountStage(
       return sessionLayerEl;
     },
     get paletteElement() {
-      return mountedPalette ? mountedPalette.element : null;
+      return activeModalMode === "palette" && mountedPalette ? mountedPalette.element : null;
+    },
+    get settingsElement() {
+      return activeModalMode === "settings" && mountedPalette ? mountedPalette.element : null;
     },
     get focus(): FocusState {
       return focusState.owner === "session"
@@ -2757,7 +2817,10 @@ export async function mountStage(
       return resolvedKeybindings;
     },
     get paletteOpen(): boolean {
-      return paletteOpen;
+      return activeModalMode === "palette";
+    },
+    get settingsOpen(): boolean {
+      return activeModalMode === "settings";
     },
     get presenterViewOpen(): boolean {
       return presenterViewOpen;
@@ -2840,6 +2903,9 @@ export async function mountStage(
     openPalette,
     closePalette,
     togglePalette,
+    openSettings,
+    closeSettings,
+    toggleSettings,
     executeKeyAction,
     nextBookmark,
     prevBookmark,
