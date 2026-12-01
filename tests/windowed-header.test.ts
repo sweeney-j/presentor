@@ -323,7 +323,7 @@ describe("PresentorRuntime — Windowed Stage header bar & viewport clearance", 
     ).toEqual(["minimize", "maximize", "close"]);
     await winRuntime.close();
 
-    // Also verify window controls work during locked Preflight and react to setPlatform/setMaximized
+    // Also verify window controls render during locked Preflight
     const preflightDeckDir = await createDeckFixture({
       "deck.json": JSON.stringify({
         title: "Locked Preflight Controls",

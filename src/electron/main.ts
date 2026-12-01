@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  type IpcMainInvokeEvent,
   type WebContents,
   type WebFrameMain,
 } from "electron";
@@ -465,19 +466,20 @@ async function startPresentorApp(): Promise<void> {
   ipcMain.handle("presentor:toggle-fullscreen", async (): Promise<boolean> => {
     return setStageFullscreen(!stageFullscreen);
   });
-  ipcMain.handle("presentor:minimize-window", (event): void => {
+  function resolveSenderWindow(event: IpcMainInvokeEvent): BrowserWindow | null {
     const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
-    if (target && !target.isDestroyed()) {
-      target.minimize();
-    }
+    return target && !target.isDestroyed() ? target : null;
+  }
+
+  ipcMain.handle("presentor:minimize-window", (event): void => {
+    resolveSenderWindow(event)?.minimize();
   });
   ipcMain.handle("presentor:get-maximized", (event): boolean => {
-    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
-    return Boolean(target && !target.isDestroyed() && target.isMaximized());
+    return resolveSenderWindow(event)?.isMaximized() ?? false;
   });
   ipcMain.handle("presentor:toggle-maximize-window", (event): boolean => {
-    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
-    if (!target || target.isDestroyed()) {
+    const target = resolveSenderWindow(event);
+    if (!target) {
       return false;
     }
     if (target.isMaximized()) {
@@ -488,8 +490,8 @@ async function startPresentorApp(): Promise<void> {
     return !target.isDestroyed() && target.isMaximized();
   });
   ipcMain.handle("presentor:close-window", (event): void => {
-    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
-    if (target && !target.isDestroyed()) {
+    const target = resolveSenderWindow(event);
+    if (target) {
       setImmediate(() => {
         if (!target.isDestroyed()) {
           target.close();

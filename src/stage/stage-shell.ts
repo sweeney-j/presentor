@@ -169,7 +169,7 @@ export interface StageShellOptions {
   fullscreen?: boolean;
   stageLocked?: boolean;
   settingsOpen?: boolean;
-  platform?: string;
+  platform?: NodeJS.Platform;
   windowControls?: StageShellWindowControls;
   onToggleSettings?: () => void;
 }
@@ -177,30 +177,24 @@ export interface StageShellOptions {
 export interface MountedStageShell {
   readonly shellElement: HTMLElement;
   readonly headerBarElement: HTMLElement;
-  readonly headerTitleElement: HTMLElement;
-  readonly headerLeftElement: HTMLElement;
-  readonly headerRightElement: HTMLElement;
-  readonly settingsSlotElement: HTMLElement;
   readonly settingsButtonElement: HTMLButtonElement;
-  readonly windowControlsSlotElement: HTMLElement;
   readonly contentElement: HTMLElement;
   readonly headerHeight: number;
   readonly fullscreen: boolean;
   readonly stageLocked: boolean;
   readonly settingsOpen: boolean;
-  readonly platform: string;
+  readonly platform: NodeJS.Platform;
   readonly maximized: boolean;
   setTitle(title?: string): void;
   setFullscreen(fullscreen: boolean): void;
   setStageLocked(locked: boolean): void;
   setSettingsOpen(open: boolean): void;
-  setPlatform(platform: string): void;
   setMaximized(maximized: boolean): void;
   computeContentViewport(windowWidth: number, windowHeight: number): StageDimensions;
   destroy(): void;
 }
 
-function resolveDefaultPlatform(): string {
+function resolveDefaultPlatform(): NodeJS.Platform {
   if (typeof process !== "undefined" && typeof process.platform === "string") {
     return process.platform;
   }
@@ -283,7 +277,7 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
   let currentFullscreen = Boolean(options.fullscreen);
   let currentStageLocked = Boolean(options.stageLocked);
   let currentSettingsOpen = Boolean(options.settingsOpen);
-  let currentPlatform = options.platform ?? resolveDefaultPlatform();
+  const currentPlatform: NodeJS.Platform = options.platform ?? resolveDefaultPlatform();
   let currentMaximized = Boolean(options.windowControls?.maximized);
   let minimizeBtn: HTMLButtonElement | null = null;
   let maximizeBtn: HTMLButtonElement | null = null;
@@ -457,11 +451,6 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     syncAttributes();
   }
 
-  function setPlatform(platform: string): void {
-    currentPlatform = platform;
-    syncAttributes();
-  }
-
   function setMaximized(maximized: boolean): void {
     currentMaximized = Boolean(maximized);
     syncAttributes();
@@ -485,23 +474,8 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     get headerBarElement() {
       return headerBarEl;
     },
-    get headerTitleElement() {
-      return headerTitleEl;
-    },
-    get headerLeftElement() {
-      return headerLeftEl;
-    },
-    get headerRightElement() {
-      return headerRightEl;
-    },
-    get settingsSlotElement() {
-      return settingsSlotEl;
-    },
     get settingsButtonElement() {
       return settingsBtnEl;
-    },
-    get windowControlsSlotElement() {
-      return windowControlsSlotEl;
     },
     get contentElement() {
       return contentEl;
@@ -528,7 +502,6 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     setFullscreen,
     setStageLocked,
     setSettingsOpen,
-    setPlatform,
     setMaximized,
     computeContentViewport,
     destroy() {

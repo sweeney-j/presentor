@@ -68,7 +68,7 @@ import type {
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   windowViewport?: StageDimensions;
-  platform?: string;
+  platform?: NodeJS.Platform;
   windowControls?: StageShellWindowControls;
   container?: HTMLElement;
   presenterContainer?: HTMLElement;

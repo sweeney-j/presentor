@@ -768,6 +768,24 @@ export async function mountStage(
     options.onStateChange?.();
   }
 
+  function openModal(
+    mode: "palette" | "settings",
+    paletteOptions: MountCommandPaletteOptions,
+  ): void {
+    const wasClosed = activeModalMode === "closed";
+    if (mountedPalette) {
+      mountedPalette.destroy();
+      mountedPalette = null;
+    }
+    activeModalMode = mode;
+    syncPaletteAttributes();
+    if (wasClosed) {
+      options.onFocusHostSurface?.();
+    }
+    mountPaletteImpl?.(paletteOptions);
+    options.onStateChange?.();
+  }
+
   function openPalette(initialMode: PaletteViewMode = "commands"): void {
     if (activeModalMode === "palette" && mountedPalette) {
       if (initialMode === "settings") {
@@ -777,18 +795,7 @@ export async function mountStage(
       }
       return;
     }
-    const wasClosed = activeModalMode === "closed";
-    if (mountedPalette) {
-      mountedPalette.destroy();
-      mountedPalette = null;
-    }
-    activeModalMode = "palette";
-    syncPaletteAttributes();
-    if (wasClosed) {
-      options.onFocusHostSurface?.();
-    }
-    mountPaletteImpl?.({ initialMode, standaloneSettings: false });
-    options.onStateChange?.();
+    openModal("palette", { initialMode, standaloneSettings: false });
   }
 
   function closePalette(): void {
@@ -811,18 +818,7 @@ export async function mountStage(
     if (activeModalMode === "settings" && mountedPalette) {
       return;
     }
-    const wasClosed = activeModalMode === "closed";
-    if (mountedPalette) {
-      mountedPalette.destroy();
-      mountedPalette = null;
-    }
-    activeModalMode = "settings";
-    syncPaletteAttributes();
-    if (wasClosed) {
-      options.onFocusHostSurface?.();
-    }
-    mountPaletteImpl?.({ initialMode: "settings", standaloneSettings: true });
-    options.onStateChange?.();
+    openModal("settings", { initialMode: "settings", standaloneSettings: true });
   }
 
   function closeSettings(): void {

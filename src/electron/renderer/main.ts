@@ -29,7 +29,7 @@ import type {
 } from "../../stage/types.js";
 
 interface PresentorHostApi {
-  platform?: string;
+  platform?: NodeJS.Platform;
   getMode?(): Promise<LaunchMode>;
   getWindowed?(): Promise<boolean>;
   getDeck(): Promise<LoadedDeckBundle>;
