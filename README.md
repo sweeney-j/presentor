@@ -1,6 +1,6 @@
 # Presentor
 
-A live presentation runtime for delivering technical demos where interactive web applications (`Target App`s) run as persistent `Session`s directly alongside narrative HTML `Scene`s inside a chromeless Electron `Stage`.
+A live presentation runtime for delivering technical demos where interactive web applications (`Target App`s) run as persistent `Session`s directly alongside narrative HTML `Scene`s inside an Electron `Stage`.
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ pnpm build
 
 ### Presentation Mode
 
-Runs mandatory `Preflight` checks (one-shot verification script, managed background services, and `Session` HTTP readiness) in a windowed gate, then unlocks the `Stage` and automatically enters full screen:
+Runs mandatory `Preflight` checks (one-shot verification script, managed background services, and `Session` HTTP readiness) in a windowed gate, then unlocks the `Stage` and automatically enters chromeless full screen:
 
 ```bash
 pnpm exec presentor <deck-dir>
@@ -71,6 +71,11 @@ pnpm exec electron dist/electron/main.js --deck <deck-dir> [--mode dev] [--windo
 | `--windowed`, `--no-fullscreen` | Stay windowed when the `Stage` unlocks in presentation mode |
 | `--preflight`, `--run-preflight` | Run `Preflight` on startup in `dev` mode |
 | `--keybindings <path>` | Override the user `keybindings.json` file path |
+
+### Windowed vs. Full-Screen Delivery
+
+- **Windowed mode** (`Preflight`, `dev` mode, `present --windowed`, or after exiting full screen) renders a thin draggable header bar above the `Preflight` / `Stage` viewport displaying the active `Deck` title, keeping window controls clear of `Scene` content.
+- **Full-screen delivery** (entered automatically after `Preflight` in presentation mode, or via `F` / `Cmd+K`) collapses the header bar completely so the `Stage` occupies the entire screen edge-to-edge and remains chromeless.
 
 ## Default Controls
 

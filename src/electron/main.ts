@@ -117,7 +117,10 @@ async function createStageWindow(
     height: 720,
     useContentSize: true,
     ...(process.platform === "darwin"
-      ? { titleBarStyle: "hidden" as const }
+      ? {
+          titleBarStyle: "hidden" as const,
+          trafficLightPosition: { x: 14, y: 11 },
+        }
       : { frame: false }),
     fullscreenable: true,
     autoHideMenuBar: true,

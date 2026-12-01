@@ -64,6 +64,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         "data-fullscreen",
         "true",
       );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
 
       // Verify Stage mounted both Scenes at 1920x1080 logical resolution with Scene 0 active
       const initialState = await page.evaluate(() => {
@@ -91,7 +92,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         scene2Color: "rgb(80, 180, 255)",
       });
 
-      // Exit fullscreen via default Stage-tier "f" shortcut before resizing windowed content bounds
+      // Exit fullscreen via default Stage-tier "f" shortcut -> 38px header bar appears above Stage
       await page.keyboard.press("f");
       await expect
         .poll(() =>
@@ -104,8 +105,13 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         "data-fullscreen",
         "false",
       );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Tracer Deck",
+      );
 
-      // Resize window content size to 960x600 and verify uniform 0.5 scale + 30px vertical letterbox
+      // Resize window content size to 960x600:
+      // 38px header bar sits at y: 0..38, leaving 960x562 for Stage -> scale 0.5, scaledHeight 540, offsetY (562 - 540)/2 = 11
       await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
         win.setContentSize(960, 600);
@@ -122,9 +128,34 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
             };
           });
         })
-        .toEqual({ scale: 0.5, offsetX: 0, offsetY: 30 });
+        .toEqual({ scale: 0.5, offsetX: 0, offsetY: 11 });
 
-      // Re-enter fullscreen via Cmd+K Command Palette ("Enter Full Screen")
+      const windowedGeometry = await page.evaluate(() => {
+        const header = document.querySelector<HTMLElement>("[data-presentor-header-bar]")!;
+        const viewport = document.querySelector<HTMLElement>("[data-presentor-viewport]")!;
+        const stage = document.querySelector<HTMLElement>("[data-presentor-stage]")!;
+        const headerRect = header.getBoundingClientRect();
+        const viewportRect = viewport.getBoundingClientRect();
+        const stageRect = stage.getBoundingClientRect();
+        const headerStyle = getComputedStyle(header) as CSSStyleDeclaration & {
+          webkitAppRegion?: string;
+        };
+        return {
+          headerTop: headerRect.top,
+          headerHeight: Math.round(headerRect.height),
+          headerBottom: Math.round(headerRect.bottom),
+          viewportTop: Math.round(viewportRect.top),
+          stageTop: Math.round(stageRect.top),
+          appRegion: headerStyle.webkitAppRegion ?? headerStyle.getPropertyValue("-webkit-app-region"),
+        };
+      });
+      expect(windowedGeometry.headerTop).toBe(0);
+      expect(windowedGeometry.headerHeight).toBe(38);
+      expect(windowedGeometry.viewportTop).toBeGreaterThanOrEqual(windowedGeometry.headerBottom);
+      expect(windowedGeometry.stageTop).toBeGreaterThanOrEqual(windowedGeometry.headerBottom);
+      expect(windowedGeometry.appRegion).toBe("drag");
+
+      // Re-enter fullscreen via Cmd+K Command Palette ("Enter Full Screen") -> header collapses completely
       await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
         win.webContents.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: ["meta"] });
@@ -143,6 +174,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         "data-fullscreen",
         "true",
       );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
 
       // Press ArrowRight and verify Scene 2 activates without reloading the document
       await page.keyboard.press("ArrowRight");
@@ -162,7 +194,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
       await electronApp.close();
     }
 
-    // Verify `--windowed` opts out of automatic fullscreen on launch in present mode
+    // Verify `--windowed` opts out of automatic fullscreen on launch in present mode and displays the header bar above Stage
     const windowedApp = await electron.launch({
       args: [path.join(rootDir, "dist/electron/main.js"), "--windowed", "--deck", deckDir],
     });
@@ -177,6 +209,35 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         "data-fullscreen",
         "false",
       );
+      await expect(windowedPage.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(windowedPage.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Tracer Deck",
+      );
+      const boxes = await windowedPage.evaluate(() => {
+        const header = document
+          .querySelector<HTMLElement>("[data-presentor-header-bar]")!
+          .getBoundingClientRect();
+        const stage = document
+          .querySelector<HTMLElement>("[data-presentor-stage]")!
+          .getBoundingClientRect();
+        return {
+          headerHeight: Math.round(header.height),
+          headerBottom: Math.round(header.bottom),
+          stageTop: Math.round(stage.top),
+        };
+      });
+      expect(boxes.headerHeight).toBe(38);
+      expect(boxes.stageTop).toBeGreaterThanOrEqual(boxes.headerBottom);
+
+      // Native BrowserWindow enter-full-screen / leave-full-screen also collapses and restores the header bar
+      await windowedApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]!.setFullScreen(true);
+      });
+      await expect(windowedPage.locator("[data-presentor-header-bar]")).toBeHidden();
+      await windowedApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]!.setFullScreen(false);
+      });
+      await expect(windowedPage.locator("[data-presentor-header-bar]")).toBeVisible();
     } finally {
       await windowedApp.close();
     }
