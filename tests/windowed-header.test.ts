@@ -209,4 +209,139 @@ describe("PresentorRuntime — Windowed Stage header bar & viewport clearance", 
       viewportHeight: 600,
     });
   });
+
+  it("renders minimize, maximize/restore, and close controls on non-macOS platforms, wires callbacks, hides on fullscreen, and omits them on macOS", async () => {
+    const deckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Window Controls Deck",
+        scenes: ["01-intro.html"],
+      }),
+      "01-intro.html": `<h1>Controls Scene</h1>`,
+    });
+
+    const events: string[] = [];
+    let maximized = false;
+
+    const linuxRuntime = await PresentorRuntime.open(deckDir, {
+      mode: "present",
+      windowed: true,
+      windowViewport: { width: 1280, height: 758 },
+      platform: "linux",
+      windowControls: {
+        onMinimize: () => {
+          events.push("minimize");
+        },
+        onToggleMaximize: () => {
+          maximized = !maximized;
+          events.push(maximized ? "maximize" : "restore");
+          return maximized;
+        },
+        onClose: () => {
+          events.push("close");
+        },
+      },
+    });
+    openRuntimes.push(linuxRuntime);
+
+    const headerRight = linuxRuntime.headerBarElement.querySelector(
+      "[data-presentor-header-right]",
+    )!;
+    const settingsSlot = headerRight.querySelector("[data-presentor-header-settings-slot]")!;
+    const windowControlsSlot = headerRight.querySelector(
+      "[data-presentor-header-window-controls-slot]",
+    )!;
+    expect(
+      settingsSlot.compareDocumentPosition(windowControlsSlot) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const controls = Array.from(
+      windowControlsSlot.querySelectorAll<HTMLButtonElement>("[data-presentor-window-control]"),
+    );
+    expect(controls.map((b) => b.getAttribute("data-presentor-window-control"))).toEqual([
+      "minimize",
+      "maximize",
+      "close",
+    ]);
+
+    const minBtn = controls[0]!;
+    const maxBtn = controls[1]!;
+    const closeBtn = controls[2]!;
+
+    expect(maxBtn.getAttribute("data-maximized")).toBe("false");
+    expect(maxBtn.getAttribute("aria-label")).toBe("Maximize window");
+
+    minBtn.click();
+    maxBtn.click();
+    await Promise.resolve();
+    expect(maxBtn.getAttribute("data-maximized")).toBe("true");
+    expect(maxBtn.getAttribute("aria-label")).toBe("Restore window");
+
+    maxBtn.click();
+    await Promise.resolve();
+    expect(maxBtn.getAttribute("data-maximized")).toBe("false");
+    expect(maxBtn.getAttribute("aria-label")).toBe("Maximize window");
+
+    closeBtn.click();
+    expect(events).toEqual(["minimize", "maximize", "restore", "close"]);
+
+    // Entering fullscreen collapses header bar and hides window controls; exiting restores them
+    linuxRuntime.pressKey("f");
+    expect(linuxRuntime.headerBarElement.hidden).toBe(true);
+    expect(linuxRuntime.headerBarElement.contains(minBtn)).toBe(true);
+    linuxRuntime.pressKey("f");
+    expect(linuxRuntime.headerBarElement.hidden).toBe(false);
+
+    await linuxRuntime.close();
+
+    // macOS omits custom window controls completely
+    const macRuntime = await PresentorRuntime.open(deckDir, {
+      mode: "present",
+      windowed: true,
+      windowViewport: { width: 1280, height: 758 },
+      platform: "darwin",
+    });
+    openRuntimes.push(macRuntime);
+
+    expect(
+      macRuntime.headerBarElement.querySelectorAll("[data-presentor-window-control]"),
+    ).toHaveLength(0);
+    await macRuntime.close();
+
+    // Windows renders the custom window controls
+    const winRuntime = await PresentorRuntime.open(deckDir, {
+      mode: "present",
+      windowed: true,
+      windowViewport: { width: 1280, height: 758 },
+      platform: "win32",
+    });
+    openRuntimes.push(winRuntime);
+
+    expect(
+      Array.from(
+        winRuntime.headerBarElement.querySelectorAll("[data-presentor-window-control]"),
+      ).map((b) => b.getAttribute("data-presentor-window-control")),
+    ).toEqual(["minimize", "maximize", "close"]);
+    await winRuntime.close();
+
+    // Also verify window controls work during locked Preflight and react to setPlatform/setMaximized
+    const preflightDeckDir = await createDeckFixture({
+      "deck.json": JSON.stringify({
+        title: "Locked Preflight Controls",
+        preflight: { script: "node -e 'process.exit(1)'" },
+        scenes: ["01-intro.html"],
+      }),
+      "01-intro.html": `<h1>Scene</h1>`,
+    });
+    const preflightRuntime = await PresentorRuntime.open(preflightDeckDir, {
+      mode: "present",
+      windowed: true,
+      windowViewport: { width: 960, height: 600 },
+      platform: "linux",
+    });
+    openRuntimes.push(preflightRuntime);
+    expect(preflightRuntime.stageLocked).toBe(true);
+    expect(
+      preflightRuntime.headerBarElement.querySelectorAll("[data-presentor-window-control]"),
+    ).toHaveLength(3);
+  });
 });

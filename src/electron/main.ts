@@ -330,6 +330,12 @@ async function startPresentorApp(): Promise<void> {
     }
   }
 
+  function notifyStageMaximized(maximized: boolean): void {
+    if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) {
+      stageWindow.webContents.send("presentor:maximized-changed", maximized);
+    }
+  }
+
   async function setStageFullscreen(target: boolean): Promise<boolean> {
     const desired = Boolean(target);
     stageFullscreen = desired;
@@ -458,6 +464,38 @@ async function startPresentorApp(): Promise<void> {
   );
   ipcMain.handle("presentor:toggle-fullscreen", async (): Promise<boolean> => {
     return setStageFullscreen(!stageFullscreen);
+  });
+  ipcMain.handle("presentor:minimize-window", (event): void => {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
+    if (target && !target.isDestroyed()) {
+      target.minimize();
+    }
+  });
+  ipcMain.handle("presentor:get-maximized", (event): boolean => {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
+    return Boolean(target && !target.isDestroyed() && target.isMaximized());
+  });
+  ipcMain.handle("presentor:toggle-maximize-window", (event): boolean => {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
+    if (!target || target.isDestroyed()) {
+      return false;
+    }
+    if (target.isMaximized()) {
+      target.unmaximize();
+    } else {
+      target.maximize();
+    }
+    return !target.isDestroyed() && target.isMaximized();
+  });
+  ipcMain.handle("presentor:close-window", (event): void => {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
+    if (target && !target.isDestroyed()) {
+      setImmediate(() => {
+        if (!target.isDestroyed()) {
+          target.close();
+        }
+      });
+    }
   });
 
   ipcMain.handle(
@@ -595,6 +633,12 @@ async function startPresentorApp(): Promise<void> {
   });
   stageWindow.on("leave-full-screen", () => {
     notifyStageFullscreen(false);
+  });
+  stageWindow.on("maximize", () => {
+    notifyStageMaximized(true);
+  });
+  stageWindow.on("unmaximize", () => {
+    notifyStageMaximized(false);
   });
   stageWindow.on("closed", () => {
     stageWindow = null;

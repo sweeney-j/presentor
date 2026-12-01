@@ -245,3 +245,179 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
     await fs.rm(deckDir, { recursive: true, force: true });
   }
 });
+
+test("renders non-macOS window controls in the Stage header bar and drives minimize, maximize/restore, and close over IPC", async () => {
+  test.skip(process.platform === "darwin", "Custom window controls are omitted on macOS");
+
+  const deckDir = await fs.mkdtemp(path.join(os.tmpdir(), "presentor-e2e-controls-"));
+  try {
+    await fs.writeFile(
+      path.join(deckDir, "deck.json"),
+      JSON.stringify({
+        title: "Window Controls E2E",
+        scenes: ["01-intro.html"],
+      }),
+      "utf8",
+    );
+    await fs.writeFile(path.join(deckDir, "01-intro.html"), `<h1>Window Controls</h1>`, "utf8");
+
+    const electronApp = await electron.launch({
+      args: [path.join(rootDir, "dist/electron/main.js"), "--windowed", "--deck", deckDir],
+    });
+
+    try {
+      const page = await electronApp.firstWindow();
+      await page.waitForSelector("[data-presentor-stage]");
+
+      const minBtn = page.locator('[data-presentor-window-control="minimize"]');
+      const maxBtn = page.locator('[data-presentor-window-control="maximize"]');
+      const closeBtn = page.locator('[data-presentor-window-control="close"]');
+
+      await expect(minBtn).toBeVisible();
+      await expect(maxBtn).toBeVisible();
+      await expect(closeBtn).toBeVisible();
+      await expect(maxBtn).toHaveAttribute("data-maximized", "false");
+
+      const layout = await page.evaluate(() => {
+        const settingsSlot = document
+          .querySelector<HTMLElement>("[data-presentor-header-settings-slot]")!
+          .getBoundingClientRect();
+        const controls = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-presentor-window-control]"),
+        );
+        return {
+          settingsRight: settingsSlot.right,
+          controls: controls.map((el) => {
+            const rect = el.getBoundingClientRect();
+            const style = getComputedStyle(el) as CSSStyleDeclaration & {
+              webkitAppRegion?: string;
+            };
+            return {
+              kind: el.getAttribute("data-presentor-window-control"),
+              left: rect.left,
+              right: rect.right,
+              appRegion: style.webkitAppRegion ?? style.getPropertyValue("-webkit-app-region"),
+            };
+          }),
+        };
+      });
+
+      expect(layout.controls.map((c) => c.kind)).toEqual(["minimize", "maximize", "close"]);
+      expect(layout.controls[0]!.left).toBeGreaterThanOrEqual(layout.settingsRight);
+      for (const control of layout.controls) {
+        expect(control.appRegion).toBe("no-drag");
+      }
+
+      // Entering fullscreen hides window controls; exiting restores them
+      await page.keyboard.press("f");
+      await expect(minBtn).toBeHidden();
+      await expect(maxBtn).toBeHidden();
+      await expect(closeBtn).toBeHidden();
+      await page.keyboard.press("f");
+      await expect(minBtn).toBeVisible();
+      await expect(maxBtn).toBeVisible();
+      await expect(closeBtn).toBeVisible();
+
+      // Spy on BrowserWindow lifecycle calls in the main process while preserving native behavior
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]!;
+        const calls: string[] = [];
+        const origMin = win.minimize.bind(win);
+        const origMax = win.maximize.bind(win);
+        const origUnmax = win.unmaximize.bind(win);
+        win.minimize = () => {
+          calls.push("minimize");
+          return origMin();
+        };
+        win.maximize = () => {
+          calls.push("maximize");
+          return origMax();
+        };
+        win.unmaximize = () => {
+          calls.push("unmaximize");
+          return origUnmax();
+        };
+        (globalThis as unknown as { __presentorWinCalls?: string[] }).__presentorWinCalls = calls;
+      });
+
+      // Maximize via window control button
+      await maxBtn.click();
+      await expect
+        .poll(() =>
+          electronApp.evaluate(
+            () => (globalThis as unknown as { __presentorWinCalls?: string[] }).__presentorWinCalls,
+          ),
+        )
+        .toContain("maximize");
+
+      const nativelyMaximized = await electronApp.evaluate(async ({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]!;
+        await new Promise((r) => setTimeout(r, 150));
+        return win.isMaximized();
+      });
+
+      if (!nativelyMaximized) {
+        // Bare Xvfb has no EWMH window manager to apply _NET_WM_STATE_MAXIMIZED; emulate WM state transition
+        await electronApp.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0]!;
+          let wmMaximized = true;
+          win.isMaximized = () => wmMaximized;
+          const prevUnmax = win.unmaximize.bind(win);
+          win.unmaximize = () => {
+            const res = prevUnmax();
+            wmMaximized = false;
+            win.emit("unmaximize");
+            return res;
+          };
+          win.emit("maximize");
+        });
+      }
+
+      await expect(maxBtn).toHaveAttribute("data-maximized", "true");
+      await expect(maxBtn).toHaveAttribute("aria-label", "Restore window");
+
+      // Restore via window control button
+      await maxBtn.click();
+      await expect
+        .poll(() =>
+          electronApp.evaluate(
+            () => (globalThis as unknown as { __presentorWinCalls?: string[] }).__presentorWinCalls,
+          ),
+        )
+        .toContain("unmaximize");
+      await expect(maxBtn).toHaveAttribute("data-maximized", "false");
+      await expect(maxBtn).toHaveAttribute("aria-label", "Maximize window");
+
+      // Minimize via window control button
+      await minBtn.click();
+      await expect
+        .poll(() =>
+          electronApp.evaluate(
+            () => (globalThis as unknown as { __presentorWinCalls?: string[] }).__presentorWinCalls,
+          ),
+        )
+        .toContain("minimize");
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]!;
+        if (win.isMinimized()) {
+          win.restore();
+        }
+      });
+
+      // Close via window control button closes the BrowserWindow and exits the app
+      await Promise.all([
+        page.waitForEvent("close"),
+        electronApp.waitForEvent("close"),
+        closeBtn.click().catch((err: unknown) => {
+          if (!String(err).includes("closed")) {
+            throw err;
+          }
+        }),
+      ]);
+    } finally {
+      await electronApp.close().catch(() => {});
+    }
+  } finally {
+    await fs.rm(deckDir, { recursive: true, force: true });
+  }
+});

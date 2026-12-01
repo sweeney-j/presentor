@@ -80,6 +80,42 @@ const STAGE_SHELL_CSS = `
   -webkit-app-region: no-drag;
 }
 
+.presentor-header-slot[hidden] {
+  display: none;
+}
+
+.presentor-window-control {
+  appearance: none;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.presentor-window-control:hover {
+  background: rgba(148, 163, 184, 0.18);
+  color: #f8fafc;
+}
+
+.presentor-window-control[data-presentor-window-control="close"]:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.presentor-window-control:focus-visible {
+  outline: 1px solid #38bdf8;
+  outline-offset: -1px;
+}
+
 .presentor-shell-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -89,12 +125,20 @@ const STAGE_SHELL_CSS = `
 }
 `;
 
+export interface StageShellWindowControls {
+  maximized?: boolean;
+  onMinimize?: () => void | Promise<void>;
+  onToggleMaximize?: () => void | boolean | Promise<void | boolean>;
+  onClose?: () => void | Promise<void>;
+}
+
 export interface StageShellOptions {
   hostContainer: HTMLElement;
   title?: string;
   fullscreen?: boolean;
   stageLocked?: boolean;
   platform?: string;
+  windowControls?: StageShellWindowControls;
 }
 
 export interface MountedStageShell {
@@ -110,10 +154,12 @@ export interface MountedStageShell {
   readonly fullscreen: boolean;
   readonly stageLocked: boolean;
   readonly platform: string;
+  readonly maximized: boolean;
   setTitle(title?: string): void;
   setFullscreen(fullscreen: boolean): void;
   setStageLocked(locked: boolean): void;
   setPlatform(platform: string): void;
+  setMaximized(maximized: boolean): void;
   computeContentViewport(windowWidth: number, windowHeight: number): StageDimensions;
   destroy(): void;
 }
@@ -139,11 +185,72 @@ function formatDeckHeaderTitle(title?: string): string {
   return trimmed && trimmed.length > 0 ? trimmed : "Presentor";
 }
 
+function createWindowControlSvg(
+  doc: Document,
+  kind: "minimize" | "maximize" | "restore" | "close",
+): SVGSVGElement {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("viewBox", "0 0 12 12");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.35");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  if (kind === "minimize") {
+    const line = doc.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("x1", "2");
+    line.setAttribute("y1", "6");
+    line.setAttribute("x2", "10");
+    line.setAttribute("y2", "6");
+    svg.appendChild(line);
+  } else if (kind === "maximize") {
+    const rect = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect.setAttribute("x", "2.25");
+    rect.setAttribute("y", "2.25");
+    rect.setAttribute("width", "7.5");
+    rect.setAttribute("height", "7.5");
+    rect.setAttribute("rx", "0.75");
+    svg.appendChild(rect);
+  } else if (kind === "restore") {
+    const back = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    back.setAttribute("d", "M4 3.5V2.25h5.75V8H8.5");
+    const front = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+    front.setAttribute("x", "2.25");
+    front.setAttribute("y", "4");
+    front.setAttribute("width", "5.75");
+    front.setAttribute("height", "5.75");
+    front.setAttribute("rx", "0.75");
+    svg.append(back, front);
+  } else {
+    const line1 = doc.createElementNS("http://www.w3.org/2000/svg", "line");
+    line1.setAttribute("x1", "2.5");
+    line1.setAttribute("y1", "2.5");
+    line1.setAttribute("x2", "9.5");
+    line1.setAttribute("y2", "9.5");
+    const line2 = doc.createElementNS("http://www.w3.org/2000/svg", "line");
+    line2.setAttribute("x1", "9.5");
+    line2.setAttribute("y1", "2.5");
+    line2.setAttribute("x2", "2.5");
+    line2.setAttribute("y2", "9.5");
+    svg.append(line1, line2);
+  }
+
+  return svg;
+}
+
 export function mountStageShell(options: StageShellOptions): MountedStageShell {
   const doc = options.hostContainer.ownerDocument;
   let currentFullscreen = Boolean(options.fullscreen);
   let currentStageLocked = Boolean(options.stageLocked);
   let currentPlatform = options.platform ?? resolveDefaultPlatform();
+  let currentMaximized = Boolean(options.windowControls?.maximized);
+  let minimizeBtn: HTMLButtonElement | null = null;
+  let maximizeBtn: HTMLButtonElement | null = null;
+  let closeBtn: HTMLButtonElement | null = null;
 
   const shellEl = doc.createElement("div");
   shellEl.className = "presentor-shell";
@@ -188,14 +295,85 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
   shellEl.append(headerBarEl, contentEl);
   options.hostContainer.appendChild(shellEl);
 
+  function syncMaximizedControl(): void {
+    if (!maximizeBtn) {
+      return;
+    }
+    const maxVal = currentMaximized ? "true" : "false";
+    maximizeBtn.setAttribute("data-maximized", maxVal);
+    maximizeBtn.setAttribute(
+      "aria-label",
+      currentMaximized ? "Restore window" : "Maximize window",
+    );
+    maximizeBtn.setAttribute("title", currentMaximized ? "Restore" : "Maximize");
+    maximizeBtn.replaceChildren(
+      createWindowControlSvg(doc, currentMaximized ? "restore" : "maximize"),
+    );
+  }
+
+  function syncWindowControls(): void {
+    if (currentPlatform === "darwin") {
+      windowControlsSlotEl.replaceChildren();
+      windowControlsSlotEl.hidden = true;
+      minimizeBtn = null;
+      maximizeBtn = null;
+      closeBtn = null;
+      return;
+    }
+
+    windowControlsSlotEl.hidden = false;
+    if (!minimizeBtn || !maximizeBtn || !closeBtn) {
+      minimizeBtn = doc.createElement("button");
+      minimizeBtn.type = "button";
+      minimizeBtn.className = "presentor-window-control";
+      minimizeBtn.setAttribute("data-presentor-window-control", "minimize");
+      minimizeBtn.setAttribute("aria-label", "Minimize window");
+      minimizeBtn.setAttribute("title", "Minimize");
+      minimizeBtn.appendChild(createWindowControlSvg(doc, "minimize"));
+      minimizeBtn.addEventListener("click", () => {
+        void options.windowControls?.onMinimize?.();
+      });
+
+      maximizeBtn = doc.createElement("button");
+      maximizeBtn.type = "button";
+      maximizeBtn.className = "presentor-window-control";
+      maximizeBtn.setAttribute("data-presentor-window-control", "maximize");
+      maximizeBtn.addEventListener("click", () => {
+        void Promise.resolve(options.windowControls?.onToggleMaximize?.()).then((result) => {
+          if (typeof result === "boolean") {
+            setMaximized(result);
+          }
+        });
+      });
+
+      closeBtn = doc.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "presentor-window-control";
+      closeBtn.setAttribute("data-presentor-window-control", "close");
+      closeBtn.setAttribute("aria-label", "Close window");
+      closeBtn.setAttribute("title", "Close");
+      closeBtn.appendChild(createWindowControlSvg(doc, "close"));
+      closeBtn.addEventListener("click", () => {
+        void options.windowControls?.onClose?.();
+      });
+
+      windowControlsSlotEl.replaceChildren(minimizeBtn, maximizeBtn, closeBtn);
+    }
+
+    syncMaximizedControl();
+  }
+
   function syncAttributes(): void {
     const fsVal = currentFullscreen ? "true" : "false";
     const lockedVal = currentStageLocked ? "true" : "false";
+    const maxVal = currentMaximized ? "true" : "false";
     shellEl.setAttribute("data-fullscreen", fsVal);
     shellEl.setAttribute("data-stage-locked", lockedVal);
     shellEl.setAttribute("data-platform", currentPlatform);
+    shellEl.setAttribute("data-maximized", maxVal);
     headerBarEl.setAttribute("data-fullscreen", fsVal);
     headerBarEl.hidden = currentFullscreen;
+    syncWindowControls();
   }
 
   function setTitle(title?: string): void {
@@ -214,6 +392,11 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
 
   function setPlatform(platform: string): void {
     currentPlatform = platform;
+    syncAttributes();
+  }
+
+  function setMaximized(maximized: boolean): void {
+    currentMaximized = Boolean(maximized);
     syncAttributes();
   }
 
@@ -265,10 +448,14 @@ export function mountStageShell(options: StageShellOptions): MountedStageShell {
     get platform() {
       return currentPlatform;
     },
+    get maximized() {
+      return currentMaximized;
+    },
     setTitle,
     setFullscreen,
     setStageLocked,
     setPlatform,
+    setMaximized,
     computeContentViewport,
     destroy() {
       shellEl.remove();
