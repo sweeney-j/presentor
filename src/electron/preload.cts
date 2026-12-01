@@ -26,6 +26,7 @@ function subscribeIpc<T>(channel: string, listener: (payload: T) => void): () =>
 }
 
 contextBridge.exposeInMainWorld("presentorHost", {
+  platform: process.platform,
   getMode: (): Promise<LaunchMode> => ipcRenderer.invoke("presentor:get-launch-mode"),
   getWindowed: (): Promise<boolean> => ipcRenderer.invoke("presentor:get-windowed"),
   getDeck: (): Promise<LoadedDeckBundle> => ipcRenderer.invoke("presentor:get-deck"),
@@ -81,6 +82,13 @@ contextBridge.exposeInMainWorld("presentorHost", {
   toggleFullscreen: (): Promise<boolean> => ipcRenderer.invoke("presentor:toggle-fullscreen"),
   onFullscreenChanged: (listener: (fullscreen: boolean) => void): (() => void) =>
     subscribeIpc("presentor:fullscreen-changed", listener),
+  minimizeWindow: (): Promise<void> => ipcRenderer.invoke("presentor:minimize-window"),
+  getMaximized: (): Promise<boolean> => ipcRenderer.invoke("presentor:get-maximized"),
+  toggleMaximizeWindow: (): Promise<boolean> =>
+    ipcRenderer.invoke("presentor:toggle-maximize-window"),
+  closeWindow: (): Promise<void> => ipcRenderer.invoke("presentor:close-window"),
+  onMaximizedChanged: (listener: (maximized: boolean) => void): (() => void) =>
+    subscribeIpc("presentor:maximized-changed", listener),
   togglePresenterView: (): Promise<boolean> =>
     ipcRenderer.invoke("presentor:toggle-presenter-view"),
   setPresenterViewOpen: (open: boolean): Promise<boolean> =>

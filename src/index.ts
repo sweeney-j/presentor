@@ -36,6 +36,7 @@ export {
   mountCommandPalette,
   type CommandPaletteCallbacks,
   type CommandPaletteContextSnapshot,
+  type MountCommandPaletteOptions,
   type MountedCommandPalette,
   type PaletteCommandDescriptor,
   type PaletteCommandKind,
@@ -63,6 +64,13 @@ export {
   type MountedStageController,
   type SessionHostAdapter,
 } from "./stage/mount-stage.js";
+export {
+  STAGE_HEADER_HEIGHT,
+  mountStageShell,
+  type MountedStageShell,
+  type StageShellOptions,
+  type StageShellWindowControls,
+} from "./stage/stage-shell.js";
 export {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,
   DEFAULT_MOBILE_SESSION_VIEWPORT,

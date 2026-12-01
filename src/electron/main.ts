@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  type IpcMainInvokeEvent,
   type WebContents,
   type WebFrameMain,
 } from "electron";
@@ -117,7 +118,10 @@ async function createStageWindow(
     height: 720,
     useContentSize: true,
     ...(process.platform === "darwin"
-      ? { titleBarStyle: "hidden" as const }
+      ? {
+          titleBarStyle: "hidden" as const,
+          trafficLightPosition: { x: 14, y: 11 },
+        }
       : { frame: false }),
     fullscreenable: true,
     autoHideMenuBar: true,
@@ -327,6 +331,12 @@ async function startPresentorApp(): Promise<void> {
     }
   }
 
+  function notifyStageMaximized(maximized: boolean): void {
+    if (stageWindow && !stageWindow.isDestroyed() && !stageWindow.webContents.isDestroyed()) {
+      stageWindow.webContents.send("presentor:maximized-changed", maximized);
+    }
+  }
+
   async function setStageFullscreen(target: boolean): Promise<boolean> {
     const desired = Boolean(target);
     stageFullscreen = desired;
@@ -455,6 +465,39 @@ async function startPresentorApp(): Promise<void> {
   );
   ipcMain.handle("presentor:toggle-fullscreen", async (): Promise<boolean> => {
     return setStageFullscreen(!stageFullscreen);
+  });
+  function resolveSenderWindow(event: IpcMainInvokeEvent): BrowserWindow | null {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? stageWindow;
+    return target && !target.isDestroyed() ? target : null;
+  }
+
+  ipcMain.handle("presentor:minimize-window", (event): void => {
+    resolveSenderWindow(event)?.minimize();
+  });
+  ipcMain.handle("presentor:get-maximized", (event): boolean => {
+    return resolveSenderWindow(event)?.isMaximized() ?? false;
+  });
+  ipcMain.handle("presentor:toggle-maximize-window", (event): boolean => {
+    const target = resolveSenderWindow(event);
+    if (!target) {
+      return false;
+    }
+    if (target.isMaximized()) {
+      target.unmaximize();
+    } else {
+      target.maximize();
+    }
+    return !target.isDestroyed() && target.isMaximized();
+  });
+  ipcMain.handle("presentor:close-window", (event): void => {
+    const target = resolveSenderWindow(event);
+    if (target) {
+      setImmediate(() => {
+        if (!target.isDestroyed()) {
+          target.close();
+        }
+      });
+    }
   });
 
   ipcMain.handle(
@@ -592,6 +635,12 @@ async function startPresentorApp(): Promise<void> {
   });
   stageWindow.on("leave-full-screen", () => {
     notifyStageFullscreen(false);
+  });
+  stageWindow.on("maximize", () => {
+    notifyStageMaximized(true);
+  });
+  stageWindow.on("unmaximize", () => {
+    notifyStageMaximized(false);
   });
   stageWindow.on("closed", () => {
     stageWindow = null;

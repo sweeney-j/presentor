@@ -45,6 +45,11 @@ import {
   type MountedStageController,
   type SessionHostAdapter,
 } from "../stage/mount-stage.js";
+import {
+  mountStageShell,
+  type MountedStageShell,
+  type StageShellWindowControls,
+} from "../stage/stage-shell.js";
 import type {
   BookmarkSummary,
   DevAuthoringError,
@@ -62,6 +67,9 @@ import type {
 
 export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
+  windowViewport?: StageDimensions;
+  platform?: NodeJS.Platform;
+  windowControls?: StageShellWindowControls;
   container?: HTMLElement;
   presenterContainer?: HTMLElement;
   keybindingsPath?: string;
@@ -283,6 +291,8 @@ export class PresentorRuntime {
   private deckWatcher: DeckWatcher | null = null;
   private pendingDevError: DevAuthoringError | null = null;
   private currentViewport: StageDimensions;
+  private currentWindowViewport: StageDimensions | null;
+  private readonly shell: MountedStageShell;
   private stageController: MountedStageController | null = null;
   private gateView: PreflightGateView | null = null;
   private unlockTask: Promise<void> | null = null;
@@ -310,7 +320,6 @@ export class PresentorRuntime {
     this.deckBundle = deckBundle;
     this.hostContainer = hostContainer;
     this.ownedContainer = ownedContainer;
-    this.currentViewport = { ...viewport };
     this.launchMode = launchMode;
     this.keybindingsPath = keybindingsPath;
     this.userKeybindings = userKeybindings;
@@ -319,6 +328,27 @@ export class PresentorRuntime {
     this.runtimeOptions = options;
     this.customPresenterContainer = options.presenterContainer;
     this.isWindowedLaunch = Boolean(options.windowed);
+    this.shell = mountStageShell({
+      hostContainer: this.hostContainer,
+      title: deckBundle.title,
+      fullscreen: this.isFullscreen,
+      stageLocked: true,
+      platform: options.platform,
+      windowControls: options.windowControls,
+      onToggleSettings: () => {
+        this.toggleSettings();
+      },
+    });
+    if (options.windowViewport) {
+      this.currentWindowViewport = { ...options.windowViewport };
+      this.currentViewport = this.shell.computeContentViewport(
+        this.currentWindowViewport.width,
+        this.currentWindowViewport.height,
+      );
+    } else {
+      this.currentWindowViewport = null;
+      this.currentViewport = { ...viewport };
+    }
 
     this.preflightController = createPreflightController(deckBundle, {
       skip: skipPreflight,
@@ -335,7 +365,7 @@ export class PresentorRuntime {
 
     if (!skipPreflight) {
       this.gateView = mountPreflightGateView({
-        hostContainer: this.hostContainer,
+        hostContainer: this.shell.contentElement,
         deckTitle: deckBundle.title,
         viewport: this.currentViewport,
         initialState: this.preflightController.getSnapshot(),
@@ -425,6 +455,7 @@ export class PresentorRuntime {
           return;
         }
         this.deckBundle = nextBundle;
+        this.shell.setTitle(nextBundle.title);
         this.resolvedKeybindings = this.computeResolvedKeybindings();
         this.preflightController.updateDeck(nextBundle);
         this.pendingDevError = null;
@@ -470,6 +501,13 @@ export class PresentorRuntime {
               enteredFullscreenOnUnlock = true;
             }
           }
+          this.shell.setFullscreen(this.isFullscreen);
+          if (this.currentWindowViewport) {
+            this.currentViewport = this.shell.computeContentViewport(
+              this.currentWindowViewport.width,
+              this.currentWindowViewport.height,
+            );
+          }
 
           const hostWindow =
             (this.hostContainer.ownerDocument.defaultView as
@@ -477,7 +515,7 @@ export class PresentorRuntime {
               | null) ?? null;
           const sessionHostAdapter = createHappyDomSessionHostAdapter(hostWindow);
           this.stageController = await mountStage(this.deckBundle, {
-            hostContainer: this.hostContainer,
+            hostContainer: this.shell.contentElement,
             viewport: this.currentViewport,
             devMode: this.launchMode === "dev",
             onDevError: (err) => {
@@ -503,9 +541,11 @@ export class PresentorRuntime {
               await this.resetKeybindings();
             },
             onStateChange: () => {
+              this.shell.setSettingsOpen(Boolean(this.stageController?.settingsOpen));
               this.syncPresenterViewState();
             },
           });
+          this.shell.setStageLocked(false);
           syncStageSessionHealthFromPreflight(
             this.stageController,
             this.preflightController.getSnapshot(),
@@ -578,7 +618,7 @@ export class PresentorRuntime {
     }
     if (!this.stageController && !this.gateView) {
       this.gateView = mountPreflightGateView({
-        hostContainer: this.hostContainer,
+        hostContainer: this.shell.contentElement,
         deckTitle: this.deckBundle.title,
         viewport: this.currentViewport,
         initialState: this.preflightController.getSnapshot(),
@@ -620,6 +660,14 @@ export class PresentorRuntime {
     };
   }
 
+  get shellElement(): HTMLElement {
+    return this.shell.shellElement;
+  }
+
+  get headerBarElement(): HTMLElement {
+    return this.shell.headerBarElement;
+  }
+
   get viewportElement(): HTMLElement {
     if (this.stageController) {
       return this.stageController.viewportElement;
@@ -627,7 +675,7 @@ export class PresentorRuntime {
     if (this.gateView) {
       return this.gateView.viewportElement;
     }
-    return this.hostContainer;
+    return this.shell.contentElement;
   }
 
   get stageElement(): HTMLElement {
@@ -662,6 +710,18 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.paletteElement : null;
   }
 
+  get settingsOpen(): boolean {
+    return this.stageController ? this.stageController.settingsOpen : false;
+  }
+
+  get settingsElement(): HTMLElement | null {
+    return this.stageController ? this.stageController.settingsElement : null;
+  }
+
+  get settingsButtonElement(): HTMLButtonElement {
+    return this.shell.settingsButtonElement;
+  }
+
   get presenterViewOpen(): boolean {
     return this.isPresenterViewOpen;
   }
@@ -685,6 +745,15 @@ export class PresentorRuntime {
     const next = Boolean(target);
     const changed = this.isFullscreen !== next;
     this.isFullscreen = next;
+    this.shell.setFullscreen(next);
+    if (this.currentWindowViewport) {
+      const contentViewport = this.shell.computeContentViewport(
+        this.currentWindowViewport.width,
+        this.currentWindowViewport.height,
+      );
+      this.currentViewport = contentViewport;
+      this.stageController.resizeViewport(contentViewport.width, contentViewport.height);
+    }
     this.stageController.syncFullscreenState(next);
     if (changed) {
       this.runtimeOptions.onFullscreenChange?.(next);
@@ -911,6 +980,12 @@ export class PresentorRuntime {
     this.stageController?.resizeViewport(width, height);
   }
 
+  resizeWindow(width: number, height: number): void {
+    this.currentWindowViewport = { width, height };
+    const contentViewport = this.shell.computeContentViewport(width, height);
+    this.resizeViewport(contentViewport.width, contentViewport.height);
+  }
+
   stepForward(): boolean {
     return this.stageController ? this.stageController.stepForward() : false;
   }
@@ -937,6 +1012,18 @@ export class PresentorRuntime {
 
   togglePalette(): boolean {
     return this.stageController ? this.stageController.togglePalette() : false;
+  }
+
+  openSettings(): void {
+    this.stageController?.openSettings();
+  }
+
+  closeSettings(): void {
+    this.stageController?.closeSettings();
+  }
+
+  toggleSettings(): boolean {
+    return this.stageController ? this.stageController.toggleSettings() : false;
   }
 
   executeKeyAction(action: KeybindingAction): boolean {
@@ -975,12 +1062,12 @@ export class PresentorRuntime {
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
 
-    // 0. While the Presenter Command Palette is open, all keys route strictly to the Palette UI
-    if (this.paletteOpen) {
+    // 0. While the Presenter Command Palette or standalone Settings modal is open, all keys route strictly to the modal UI
+    if (this.paletteOpen || this.settingsOpen) {
       const activeEl = doc.activeElement;
-      const paletteEl = this.paletteElement;
+      const modalEl = this.paletteElement ?? this.settingsElement;
       const target: EventTarget =
-        activeEl && paletteEl && paletteEl.contains(activeEl) ? activeEl : win;
+        activeEl && modalEl && modalEl.contains(activeEl) ? activeEl : win;
       const event = new win.KeyboardEvent("keydown", init);
       target.dispatchEvent(event);
       return event.defaultPrevented;
@@ -1063,6 +1150,7 @@ export class PresentorRuntime {
     this.gateView = null;
     this.stageController?.destroy();
     this.stageController = null;
+    this.shell.destroy();
     this.ownedContainer?.remove();
     await this.preflightController.close();
   }

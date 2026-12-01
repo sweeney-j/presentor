@@ -20,13 +20,16 @@ import {
   type MountedStageController,
   type SessionHostAdapter,
 } from "../../stage/mount-stage.js";
+import { mountStageShell } from "../../stage/stage-shell.js";
 import type {
   DevAuthoringError,
   LoadedDeckBundle,
   PreflightStateSnapshot,
+  StageDimensions,
 } from "../../stage/types.js";
 
 interface PresentorHostApi {
+  platform?: NodeJS.Platform;
   getMode?(): Promise<LaunchMode>;
   getWindowed?(): Promise<boolean>;
   getDeck(): Promise<LoadedDeckBundle>;
@@ -64,6 +67,11 @@ interface PresentorHostApi {
   setFullscreen?(fullscreen: boolean): Promise<boolean>;
   toggleFullscreen?(): Promise<boolean>;
   onFullscreenChanged?(listener: (fullscreen: boolean) => void): () => void;
+  minimizeWindow?(): Promise<void>;
+  getMaximized?(): Promise<boolean>;
+  toggleMaximizeWindow?(): Promise<boolean>;
+  closeWindow?(): Promise<void>;
+  onMaximizedChanged?(listener: (maximized: boolean) => void): () => void;
   togglePresenterView?(): Promise<boolean>;
   setPresenterViewOpen?(open: boolean): Promise<boolean>;
   onPresenterViewVisibility?(listener: (open: boolean) => void): () => void;
@@ -85,14 +93,38 @@ async function bootStageRenderer(): Promise<void> {
   }
   const host: PresentorHostApi = maybeHost;
 
-  const [mode, windowed, initialDeck, keybindings] = await Promise.all([
-    host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
-    host.getWindowed ? host.getWindowed() : Promise.resolve(false),
-    host.getDeck(),
-    host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
-  ]);
+  const [mode, windowed, initialDeck, keybindings, initialFullscreen, initialMaximized] =
+    await Promise.all([
+      host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
+      host.getWindowed ? host.getWindowed() : Promise.resolve(false),
+      host.getDeck(),
+      host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
+      host.getFullscreen ? host.getFullscreen() : Promise.resolve(false),
+      host.getMaximized ? host.getMaximized() : Promise.resolve(false),
+    ]);
   let currentDeck = initialDeck;
   document.title = currentDeck.title ? `${currentDeck.title} — Presentor` : "Presentor";
+
+  const shell = mountStageShell({
+    hostContainer: rootEl,
+    title: currentDeck.title,
+    fullscreen: initialFullscreen,
+    stageLocked: true,
+    platform: host.platform,
+    windowControls: {
+      maximized: initialMaximized,
+      onMinimize: () => host.minimizeWindow?.(),
+      onToggleMaximize: () => host.toggleMaximizeWindow?.(),
+      onClose: () => host.closeWindow?.(),
+    },
+    onToggleSettings: () => {
+      stageController?.toggleSettings();
+    },
+  });
+
+  function getContentViewport(): StageDimensions {
+    return shell.computeContentViewport(window.innerWidth, window.innerHeight);
+  }
 
   const sessionHostAdapter: SessionHostAdapter = {
     dispatchCustomEvent(sessionName, _frameElement, event, payload): boolean {
@@ -143,29 +175,33 @@ async function bootStageRenderer(): Promise<void> {
     host.publishStageState(buildPresenterStateSnapshot(currentDeck.title, stageController));
   }
 
+  function syncViewportToWindow(): void {
+    const viewport = getContentViewport();
+    gateView?.resizeViewport(viewport.width, viewport.height);
+    stageController?.resizeViewport(viewport.width, viewport.height);
+  }
+
   async function unlockAndMountStage(): Promise<void> {
     if (stageController) {
       return;
     }
     if (!mountingStagePromise) {
       mountingStagePromise = (async () => {
-        let initialFullscreen = host.getFullscreen ? await host.getFullscreen() : false;
+        let stageInitialFullscreen = host.getFullscreen ? await host.getFullscreen() : false;
         if (!autoEnteredFullscreen && mode === "present" && !windowed) {
           autoEnteredFullscreen = true;
-          initialFullscreen = host.setFullscreen ? await host.setFullscreen(true) : true;
+          stageInitialFullscreen = host.setFullscreen ? await host.setFullscreen(true) : true;
         }
+        shell.setFullscreen(stageInitialFullscreen);
         gateView?.destroy();
         gateView = null;
         stageController = await mountStage(currentDeck, {
-          hostContainer: rootEl!,
-          viewport: {
-            width: window.innerWidth,
-            height: window.innerHeight,
-          },
+          hostContainer: shell.contentElement,
+          viewport: getContentViewport(),
           devMode: mode === "dev",
           keybindings,
           sessionHostAdapter,
-          fullscreen: initialFullscreen,
+          fullscreen: stageInitialFullscreen,
           onDisengageSession: () => {
             host.notifyDisengageSession?.();
           },
@@ -196,9 +232,11 @@ async function bootStageRenderer(): Promise<void> {
             }
           },
           onStateChange: () => {
+            shell.setSettingsOpen(Boolean(stageController?.settingsOpen));
             publishPresenterSnapshot();
           },
         });
+        shell.setStageLocked(false);
         if (latestPreflightSnapshot) {
           syncStageSessionHealthFromPreflight(stageController, latestPreflightSnapshot);
         }
@@ -226,12 +264,9 @@ async function bootStageRenderer(): Promise<void> {
     }
     if (!gateView) {
       gateView = mountPreflightGateView({
-        hostContainer: rootEl!,
+        hostContainer: shell.contentElement,
         deckTitle: currentDeck.title,
-        viewport: {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        },
+        viewport: getContentViewport(),
         initialState: state,
         onRetry: () => {
           void host.retryPreflight();
@@ -252,8 +287,9 @@ async function bootStageRenderer(): Promise<void> {
     if (!stageController) {
       return;
     }
-    if (stageController.paletteOpen && action !== "openPalette") {
+    if ((stageController.paletteOpen || stageController.settingsOpen) && action !== "openPalette") {
       stageController.closePalette();
+      stageController.closeSettings();
     }
     stageController.executeKeyAction(action);
   });
@@ -263,8 +299,13 @@ async function bootStageRenderer(): Promise<void> {
   });
 
   host.onFullscreenChanged?.((fullscreen) => {
+    shell.setFullscreen(fullscreen);
     stageController?.syncFullscreenState(fullscreen);
-    stageController?.resizeViewport(window.innerWidth, window.innerHeight);
+    syncViewportToWindow();
+  });
+
+  host.onMaximizedChanged?.((maximized) => {
+    shell.setMaximized(maximized);
   });
 
   host.onPresenterViewVisibility?.((open) => {
@@ -285,6 +326,7 @@ async function bootStageRenderer(): Promise<void> {
     host.onDevDeckUpdate?.((nextDeck) => {
       currentDeck = nextDeck;
       document.title = nextDeck.title ? `${nextDeck.title} — Presentor` : "Presentor";
+      shell.setTitle(nextDeck.title);
       pendingDevError = null;
       updateQueue = updateQueue.then(async () => {
         if (stageController) {
@@ -310,8 +352,7 @@ async function bootStageRenderer(): Promise<void> {
   handlePreflightSnapshot(initialPreflight);
 
   window.addEventListener("resize", () => {
-    gateView?.resizeViewport(window.innerWidth, window.innerHeight);
-    stageController?.resizeViewport(window.innerWidth, window.innerHeight);
+    syncViewportToWindow();
   });
 }
 

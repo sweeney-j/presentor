@@ -115,7 +115,7 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
     try {
       const page = await electronApp.firstWindow();
 
-      // Stage must stay locked AND windowed while Preflight failed, surfacing stderr logs and Retry button
+      // Stage must stay locked AND windowed while Preflight failed, surfacing stderr logs, Retry button, and non-overlapping header bar
       await page.waitForSelector('[data-presentor-preflight-gate][data-preflight-status="failed"]');
       expect(await page.locator("[data-presentor-stage]").count()).toBe(0);
       expect(
@@ -123,6 +123,35 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
           BrowserWindow.getAllWindows()[0]!.isFullScreen(),
         ),
       ).toBe(false);
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Preflight Gate Deck",
+      );
+      const preflightLayout = await page.evaluate(() => {
+        const header = document
+          .querySelector<HTMLElement>("[data-presentor-header-bar]")!
+          .getBoundingClientRect();
+        const viewport = document
+          .querySelector<HTMLElement>("[data-presentor-viewport]")!
+          .getBoundingClientRect();
+        const gate = document
+          .querySelector<HTMLElement>("[data-presentor-preflight-gate]")!
+          .getBoundingClientRect();
+        return {
+          headerHeight: Math.round(header.height),
+          headerBottom: Math.round(header.bottom),
+          viewportTop: Math.round(viewport.top),
+          gateTop: Math.round(gate.top),
+        };
+      });
+      expect(preflightLayout.headerHeight).toBe(38);
+      expect(preflightLayout.viewportTop).toBeGreaterThanOrEqual(preflightLayout.headerBottom);
+      expect(preflightLayout.gateTop).toBeGreaterThanOrEqual(preflightLayout.headerBottom);
+      const preflightSettingsBtn = page.locator("[data-presentor-header-settings]");
+      await expect(preflightSettingsBtn).toBeVisible();
+      await expect(preflightSettingsBtn).toBeDisabled();
+      await preflightSettingsBtn.click({ force: true });
+      await expect(page.locator("[data-presentor-settings-modal]")).toHaveCount(0);
       await expect(page.locator("[data-presentor-preflight-logs]")).toContainText(
         "PreflightBlocked: seed flag missing",
       );
@@ -143,9 +172,20 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
         "data-fullscreen",
         "true",
       );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
+      await expect(preflightSettingsBtn).toBeEnabled();
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText(
         "Unlocked Electron Stage",
       );
+
+      // Exit fullscreen to windowed mode -> Settings gear button is visible, enabled, and opens standalone Settings modal
+      await page.keyboard.press("f");
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(preflightSettingsBtn).toBeEnabled();
+      await preflightSettingsBtn.click();
+      await expect(page.locator("[data-presentor-settings-modal]")).toBeVisible();
+      await page.locator("[data-settings-close]").click();
+      await expect(page.locator("[data-presentor-settings-modal]")).toHaveCount(0);
 
       grandchildPid = Number(
         (await fs.readFile(path.join(deckDir, "server.pid"), "utf8")).trim(),
