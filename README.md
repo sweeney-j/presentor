@@ -20,7 +20,7 @@ pnpm build
 
 ### Presentation Mode
 
-Runs mandatory `Preflight` checks (one-shot verification script, managed background services, and `Session` HTTP readiness) in a windowed gate, then unlocks the `Stage` and automatically enters chromeless full screen:
+Runs mandatory `Preflight` checks (one-shot verification script, managed background services, and `Session` HTTP readiness) in a windowed gate, then unlocks the `Stage` in windowed mode (enter chromeless full screen anytime via `F`, `Cmd+K` → `Enter Full Screen`, or the macOS green window button):
 
 ```bash
 pnpm exec presentor <deck-dir>
@@ -30,12 +30,6 @@ For example, with the included tracer fixture:
 
 ```bash
 pnpm exec presentor ./tests/fixtures/tracer-deck
-```
-
-To opt out of automatic full screen in presentation mode:
-
-```bash
-pnpm exec presentor --windowed <deck-dir>
 ```
 
 ### Authoring Dev Mode
@@ -59,7 +53,7 @@ You can also launch the Electron app directly (omitting `--deck` opens a directo
 ```bash
 pnpm exec electron dist/electron/main.js
 # or
-pnpm exec electron dist/electron/main.js --deck <deck-dir> [--mode dev] [--windowed]
+pnpm exec electron dist/electron/main.js --deck <deck-dir> [--mode dev]
 ```
 
 ### CLI Options
@@ -68,14 +62,14 @@ pnpm exec electron dist/electron/main.js --deck <deck-dir> [--mode dev] [--windo
 | --- | --- |
 | `dev` / `--mode dev` | Launch in authoring dev mode (skips `Preflight`, starts windowed, enables hot-reload) |
 | `--deck <dir>` | Path to the `Deck` directory containing `deck.json` |
-| `--windowed`, `--no-fullscreen` | Stay windowed when the `Stage` unlocks in presentation mode |
+| `--windowed`, `--no-fullscreen` | Accepted for compatibility (Presentor always starts windowed by default) |
 | `--preflight`, `--run-preflight` | Run `Preflight` on startup in `dev` mode |
 | `--keybindings <path>` | Override the user `keybindings.json` file path |
 
 ### Windowed vs. Full-Screen Delivery
 
-- **Windowed mode** (`Preflight`, `dev` mode, `present --windowed`, or after exiting full screen) renders a thin draggable header bar above the `Preflight` / `Stage` viewport displaying the active `Deck` title, keeping window controls clear of `Scene` content.
-- **Full-screen delivery** (entered automatically after `Preflight` in presentation mode, or via `F` / `Cmd+K`) collapses the header bar completely so the `Stage` occupies the entire screen edge-to-edge and remains chromeless.
+- **Windowed mode** (default on launch for `Preflight`, `present` mode, `dev` mode, or after exiting full screen) renders a thin draggable header bar above the `Preflight` / `Stage` viewport displaying the active `Deck` title and a top-right Settings icon, keeping window controls clear of `Scene` content.
+- **Full-screen delivery** (entered on demand via the macOS green window button, `F`, or `Cmd+K` → `Enter Full Screen`) collapses the header bar completely so the `Stage` occupies the entire screen edge-to-edge and remains chromeless.
 
 ## Default Controls
 

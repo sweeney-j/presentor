@@ -75,28 +75,14 @@ describe("PresentorRuntime — Windowed Stage header bar & viewport clearance", 
     expect(runtime.viewportElement.style.width).toBe("960px");
     expect(runtime.viewportElement.style.height).toBe("562px");
 
-    // 2. Retry Preflight after fixing -> Stage unlocks and enters fullscreen, collapsing header bar & expanding to 960x600
+    // 2. Retry Preflight after fixing -> Stage unlocks in windowed mode, keeping 38px header bar visible (960x562 -> offsetY: 11)
     await fs.writeFile(path.join(deckDir, "ready.flag"), "ok", "utf8");
     await runtime.retryPreflight();
 
     expect(runtime.stageLocked).toBe(false);
-    expect(runtime.fullscreen).toBe(true);
-    expect(runtime.headerBarElement.hidden).toBe(true);
-    expect(runtime.shellElement.getAttribute("data-fullscreen")).toBe("true");
-    expect(runtime.getStageLayout()).toMatchObject({
-      scale: 0.5,
-      scaledWidth: 960,
-      scaledHeight: 540,
-      offsetX: 0,
-      offsetY: 30,
-      viewportWidth: 960,
-      viewportHeight: 600,
-    });
-
-    // 3. Exit fullscreen via `F` -> header bar restores and Stage resizes below it (960x562 -> offsetY: 11)
-    runtime.pressKey("f");
     expect(runtime.fullscreen).toBe(false);
     expect(runtime.headerBarElement.hidden).toBe(false);
+    expect(runtime.shellElement.getAttribute("data-fullscreen")).toBe("false");
     expect(runtime.getStageLayout()).toMatchObject({
       scale: 0.5,
       scaledWidth: 960,
@@ -107,18 +93,39 @@ describe("PresentorRuntime — Windowed Stage header bar & viewport clearance", 
       viewportHeight: 562,
     });
 
-    // 4. Re-enter fullscreen via Cmd+K Command Palette -> header bar collapses again
+    // 3. Enter fullscreen via `F` -> header bar collapses and Stage expands to full 960x600
+    runtime.pressKey("f");
+    expect(runtime.fullscreen).toBe(true);
+    expect(runtime.headerBarElement.hidden).toBe(true);
+    expect(runtime.getStageLayout()).toMatchObject({
+      scale: 0.5,
+      scaledWidth: 960,
+      scaledHeight: 540,
+      offsetX: 0,
+      offsetY: 30,
+      viewportWidth: 960,
+      viewportHeight: 600,
+    });
+
+    // 4. Exit and re-enter fullscreen via Cmd+K Command Palette -> header bar restores and collapses cleanly
+    runtime.pressKey("Cmd+K");
+    runtime.paletteElement!
+      .querySelector<HTMLElement>('[data-palette-item][data-command-kind="fullscreen"]')!
+      .click();
+    expect(runtime.fullscreen).toBe(false);
+    expect(runtime.headerBarElement.hidden).toBe(false);
+    expect(runtime.getStageLayout()).toMatchObject({
+      viewportWidth: 960,
+      viewportHeight: 562,
+      offsetY: 11,
+    });
+
     runtime.pressKey("Cmd+K");
     runtime.paletteElement!
       .querySelector<HTMLElement>('[data-palette-item][data-command-kind="fullscreen"]')!
       .click();
     expect(runtime.fullscreen).toBe(true);
     expect(runtime.headerBarElement.hidden).toBe(true);
-    expect(runtime.getStageLayout()).toMatchObject({
-      viewportWidth: 960,
-      viewportHeight: 600,
-      offsetY: 30,
-    });
 
     // Stage itself stays free of header chrome
     expect(runtime.stageElement.querySelectorAll("header, nav, toolbar, button")).toHaveLength(0);

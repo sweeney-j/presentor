@@ -302,7 +302,6 @@ export class PresentorRuntime {
   private isPresenterViewOpen = false;
   private readonly isWindowedLaunch: boolean;
   private isFullscreen = false;
-  private autoEnteredFullscreenOnUnlock = false;
   private closed = false;
 
   private constructor(
@@ -489,18 +488,6 @@ export class PresentorRuntime {
         this.gateView?.destroy();
         this.gateView = null;
         if (!this.closed) {
-          let enteredFullscreenOnUnlock = false;
-          if (
-            !this.autoEnteredFullscreenOnUnlock &&
-            this.launchMode === "present" &&
-            !this.isWindowedLaunch
-          ) {
-            this.autoEnteredFullscreenOnUnlock = true;
-            if (!this.isFullscreen) {
-              this.isFullscreen = true;
-              enteredFullscreenOnUnlock = true;
-            }
-          }
           this.shell.setFullscreen(this.isFullscreen);
           if (this.currentWindowViewport) {
             this.currentViewport = this.shell.computeContentViewport(
@@ -556,9 +543,6 @@ export class PresentorRuntime {
           }
           if (this.isPresenterViewOpen) {
             this.ensurePresenterViewMounted();
-          }
-          if (enteredFullscreenOnUnlock) {
-            this.runtimeOptions.onFullscreenChange?.(true);
           }
         }
       })().finally(() => {
