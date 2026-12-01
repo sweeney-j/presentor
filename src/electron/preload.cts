@@ -26,6 +26,7 @@ function subscribeIpc<T>(channel: string, listener: (payload: T) => void): () =>
 }
 
 contextBridge.exposeInMainWorld("presentorHost", {
+  platform: process.platform,
   getMode: (): Promise<LaunchMode> => ipcRenderer.invoke("presentor:get-launch-mode"),
   getWindowed: (): Promise<boolean> => ipcRenderer.invoke("presentor:get-windowed"),
   getDeck: (): Promise<LoadedDeckBundle> => ipcRenderer.invoke("presentor:get-deck"),

@@ -93,12 +93,16 @@ test("Electron `dev` mode skips Preflight on startup, hot-reloads Scenes in plac
         "data-fullscreen",
         "false",
       );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Dev Authoring",
+      );
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText("Authoring Draft v1");
       await expect
         .poll(() => pageLoads.length)
         .toBe(1);
 
-      // Manual fullscreen preview toggle works in dev mode and exits back to windowed cleanly
+      // Manual fullscreen preview toggle works in dev mode (collapsing header) and exits back to windowed cleanly (restoring header)
       await page.keyboard.press("f");
       await expect
         .poll(() =>
@@ -107,6 +111,7 @@ test("Electron `dev` mode skips Preflight on startup, hot-reloads Scenes in plac
           ),
         )
         .toBe(true);
+      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
       await page.keyboard.press("f");
       await expect
         .poll(() =>
@@ -115,6 +120,7 @@ test("Electron `dev` mode skips Preflight on startup, hot-reloads Scenes in plac
           ),
         )
         .toBe(false);
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
 
       // Advance to Step 1
       await page.keyboard.press("ArrowRight");
@@ -178,6 +184,25 @@ test("Electron `dev` mode skips Preflight on startup, hot-reloads Scenes in plac
         () => getComputedStyle(document.querySelector("[data-presentor-scene] h1")!).color,
       );
       expect(color).toBe("rgb(16, 185, 129)");
+
+      // Edit deck.json title -> header bar title updates live without reloading the framed Session
+      await fs.writeFile(
+        path.join(deckDir, "deck.json"),
+        JSON.stringify({
+          title: "Electron Dev Updated Title",
+          preflight: {
+            script: "node -e \"process.exit(1)\"",
+          },
+          sessions: {
+            app: `http://127.0.0.1:${port}/live`,
+          },
+          scenes: ["01-dev.html"],
+        }),
+        "utf8",
+      );
+      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Dev Updated Title",
+      );
       expect(pageLoads).toEqual(["/live"]);
     } finally {
       await electronApp.close();
