@@ -160,28 +160,25 @@ test("Electron Present Mode gates the Stage behind Preflight with failure logs &
       await fs.writeFile(path.join(deckDir, "ready.flag"), "ok", "utf8");
       await page.click("[data-presentor-preflight-retry]");
 
-      // Stage unlocks once script exits 0, service boots, and Session HTTP readiness passes, and automatically enters fullscreen
+      // Stage unlocks in windowed mode once script exits 0, service boots, and Session HTTP readiness passes
       await page.waitForSelector("[data-presentor-stage]");
       expect(await page.locator("[data-presentor-preflight-gate]").count()).toBe(0);
       expect(
         await electronApp.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows()[0]!.isFullScreen(),
         ),
-      ).toBe(true);
+      ).toBe(false);
       await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
         "data-fullscreen",
-        "true",
+        "false",
       );
-      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
       await expect(preflightSettingsBtn).toBeEnabled();
       await expect(page.locator("[data-presentor-scene] h1")).toHaveText(
         "Unlocked Electron Stage",
       );
 
-      // Exit fullscreen to windowed mode -> Settings gear button is visible, enabled, and opens standalone Settings modal
-      await page.keyboard.press("f");
-      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
-      await expect(preflightSettingsBtn).toBeEnabled();
+      // Settings gear button is immediately clickable and opens standalone Settings modal
       await preflightSettingsBtn.click();
       await expect(page.locator("[data-presentor-settings-modal]")).toBeVisible();
       await page.locator("[data-settings-close]").click();

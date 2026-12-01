@@ -87,7 +87,7 @@ afterEach(async () => {
 });
 
 describe("PresentorRuntime — Presentation Mode Full Screen", () => {
-  it("stays windowed during Preflight and automatically enters fullscreen once Preflight passes and the Stage unlocks in present mode", async () => {
+  it("stays windowed during Preflight and after the Stage unlocks in present mode until fullscreen is explicitly toggled", async () => {
     const deckDir = await createDeckFixture({
       "deck.json": JSON.stringify({
         title: "Preflight Gated Fullscreen Deck",
@@ -122,11 +122,18 @@ describe("PresentorRuntime — Presentation Mode Full Screen", () => {
     expect(runtime.enterFullscreen()).toBe(false);
     expect(fullscreenEvents).toEqual([]);
 
-    // Fix check and retry Preflight -> Stage unlocks and automatically enters fullscreen
+    // Fix check and retry Preflight -> Stage unlocks in windowed mode (fullscreen stays false until requested)
     await fs.writeFile(path.join(deckDir, "ready.flag"), "ok", "utf8");
     const afterRetry = await runtime.retryPreflight();
     expect(afterRetry.status).toBe("passed");
     expect(runtime.stageLocked).toBe(false);
+    expect(runtime.fullscreen).toBe(false);
+    expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("false");
+    expect(runtime.viewportElement.getAttribute("data-fullscreen")).toBe("false");
+    expect(fullscreenEvents).toEqual([]);
+
+    // Explicit fullscreen entry transitions Stage into fullscreen cleanly
+    expect(runtime.enterFullscreen()).toBe(true);
     expect(runtime.fullscreen).toBe(true);
     expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("true");
     expect(runtime.viewportElement.getAttribute("data-fullscreen")).toBe("true");
@@ -203,19 +210,23 @@ describe("PresentorRuntime — Presentation Mode Full Screen", () => {
     openRuntimes.push(runtime);
     await flushRuntimeTasks();
 
-    // 1. Present mode unlocked into fullscreen automatically; Stage remains completely chromeless
-    expect(runtime.fullscreen).toBe(true);
-    expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("true");
+    // 1. Present mode unlocks windowed by default; Stage itself stays free of chrome
+    expect(runtime.fullscreen).toBe(false);
+    expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("false");
     expect(runtime.stageElement.querySelectorAll("header, nav, toolbar, button")).toHaveLength(0);
 
-    // 2. Pressing default Stage-tier "F" under Stage Focus exits and re-enters fullscreen
+    // 2. Pressing default Stage-tier "F" under Stage Focus enters and exits fullscreen
+    runtime.pressKey("F");
+    expect(runtime.fullscreen).toBe(true);
+    expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("true");
+
     runtime.pressKey("f");
     expect(runtime.fullscreen).toBe(false);
     expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("false");
 
+    // Enter fullscreen before verifying Session Focus does not accidentally exit via "f"/"F"
     runtime.pressKey("F");
     expect(runtime.fullscreen).toBe(true);
-    expect(runtime.stageElement.getAttribute("data-fullscreen")).toBe("true");
 
     // 3. Engage Session Focus -> typing "f" and "F" goes strictly to the Target App without exiting fullscreen!
     const sessionDoc = runtime.getSession("demo")!.frameElement.contentDocument!;

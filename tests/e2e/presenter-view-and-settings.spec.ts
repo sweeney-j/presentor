@@ -433,6 +433,9 @@ test("opens standalone Keybinding Settings modal from the top-right Settings ico
 
       // 4. Focus cross-origin <input> inside Session "demo", open standalone Settings via gear icon,
       //    verify Session Focus pauses while open, and restores Session Focus upon closing!
+      const sessionHost = stagePage.locator('[data-presentor-session-host="demo"]');
+      await expect(sessionHost).toBeVisible();
+      await expect(sessionHost).toHaveAttribute("data-active", "true");
       const center = await stagePage.evaluate(() => {
         const host = document.querySelector<HTMLElement>(
           '[data-presentor-session-host="demo"]',

@@ -44,7 +44,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
       const page = await electronApp.firstWindow();
       await page.waitForSelector("[data-presentor-stage]");
 
-      // Verify chromeless window configuration and automatic fullscreen entry in present mode
+      // Verify Stage launches windowed with the 38px header bar visible above Stage
       const initialWindowState = await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
         const outer = win.getBounds();
@@ -56,15 +56,18 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         };
       });
       expect(initialWindowState).toEqual({
-        isFullScreen: true,
+        isFullScreen: false,
         widthChrome: 0,
         heightChrome: 0,
       });
       await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
         "data-fullscreen",
-        "true",
+        "false",
       );
-      await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
+      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
+        "Electron Tracer Deck",
+      );
 
       // Verify Stage mounted both Scenes at 1920x1080 logical resolution with Scene 0 active
       const initialState = await page.evaluate(() => {
@@ -91,24 +94,6 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         scene1Color: "rgb(255, 80, 80)",
         scene2Color: "rgb(80, 180, 255)",
       });
-
-      // Exit fullscreen via default Stage-tier "f" shortcut -> 38px header bar appears above Stage
-      await page.keyboard.press("f");
-      await expect
-        .poll(() =>
-          electronApp.evaluate(({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
-          ),
-        )
-        .toBe(false);
-      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
-        "data-fullscreen",
-        "false",
-      );
-      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
-      await expect(page.locator("[data-presentor-header-title]")).toHaveText(
-        "Electron Tracer Deck",
-      );
 
       // Resize window content size to 960x600:
       // 38px header bar sits at y: 0..38, leaving 960x562 for Stage -> scale 0.5, scaledHeight 540, offsetY (562 - 540)/2 = 11
@@ -155,7 +140,7 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
       expect(windowedGeometry.stageTop).toBeGreaterThanOrEqual(windowedGeometry.headerBottom);
       expect(windowedGeometry.appRegion).toBe("drag");
 
-      // Re-enter fullscreen via Cmd+K Command Palette ("Enter Full Screen") -> header collapses completely
+      // Enter fullscreen via Cmd+K Command Palette ("Enter Full Screen") -> header collapses completely
       await electronApp.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows()[0]!;
         win.webContents.sendInputEvent({ type: "keyDown", keyCode: "k", modifiers: ["meta"] });
@@ -175,6 +160,21 @@ test("opens a chromeless Electron Stage window, scales/letterboxes on resize, an
         "true",
       );
       await expect(page.locator("[data-presentor-header-bar]")).toBeHidden();
+
+      // Exit fullscreen via default Stage-tier "f" shortcut -> 38px header bar restores above Stage
+      await page.keyboard.press("f");
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!.isFullScreen(),
+          ),
+        )
+        .toBe(false);
+      await expect(page.locator("[data-presentor-stage]")).toHaveAttribute(
+        "data-fullscreen",
+        "false",
+      );
+      await expect(page.locator("[data-presentor-header-bar]")).toBeVisible();
 
       // Press ArrowRight and verify Scene 2 activates without reloading the document
       await page.keyboard.press("ArrowRight");

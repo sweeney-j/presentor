@@ -93,10 +93,9 @@ async function bootStageRenderer(): Promise<void> {
   }
   const host: PresentorHostApi = maybeHost;
 
-  const [mode, windowed, initialDeck, keybindings, initialFullscreen, initialMaximized] =
+  const [mode, initialDeck, keybindings, initialFullscreen, initialMaximized] =
     await Promise.all([
       host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
-      host.getWindowed ? host.getWindowed() : Promise.resolve(false),
       host.getDeck(),
       host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
       host.getFullscreen ? host.getFullscreen() : Promise.resolve(false),
@@ -165,7 +164,6 @@ async function bootStageRenderer(): Promise<void> {
   let mountingStagePromise: Promise<void> | null = null;
   let pendingDevError: DevAuthoringError | null = null;
   let latestPreflightSnapshot: PreflightStateSnapshot | null = null;
-  let autoEnteredFullscreen = false;
   let updateQueue: Promise<void> = Promise.resolve();
 
   function publishPresenterSnapshot(): void {
@@ -187,11 +185,7 @@ async function bootStageRenderer(): Promise<void> {
     }
     if (!mountingStagePromise) {
       mountingStagePromise = (async () => {
-        let stageInitialFullscreen = host.getFullscreen ? await host.getFullscreen() : false;
-        if (!autoEnteredFullscreen && mode === "present" && !windowed) {
-          autoEnteredFullscreen = true;
-          stageInitialFullscreen = host.setFullscreen ? await host.setFullscreen(true) : true;
-        }
+        const stageInitialFullscreen = host.getFullscreen ? await host.getFullscreen() : false;
         shell.setFullscreen(stageInitialFullscreen);
         gateView?.destroy();
         gateView = null;
