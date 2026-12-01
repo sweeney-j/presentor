@@ -68,6 +68,7 @@ export {
   mountStageShell,
   type MountedStageShell,
   type StageShellOptions,
+  type StageShellWindowControls,
 } from "./stage/stage-shell.js";
 export {
   DEFAULT_DESKTOP_SESSION_VIEWPORT,

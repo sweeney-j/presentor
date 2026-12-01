@@ -48,6 +48,7 @@ import {
 import {
   mountStageShell,
   type MountedStageShell,
+  type StageShellWindowControls,
 } from "../stage/stage-shell.js";
 import type {
   BookmarkSummary,
@@ -68,6 +69,7 @@ export interface PresentorRuntimeOptions {
   viewport?: StageDimensions;
   windowViewport?: StageDimensions;
   platform?: string;
+  windowControls?: StageShellWindowControls;
   container?: HTMLElement;
   presenterContainer?: HTMLElement;
   keybindingsPath?: string;
@@ -332,6 +334,7 @@ export class PresentorRuntime {
       fullscreen: this.isFullscreen,
       stageLocked: true,
       platform: options.platform,
+      windowControls: options.windowControls,
     });
     if (options.windowViewport) {
       this.currentWindowViewport = { ...options.windowViewport };

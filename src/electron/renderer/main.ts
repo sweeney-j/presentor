@@ -67,6 +67,11 @@ interface PresentorHostApi {
   setFullscreen?(fullscreen: boolean): Promise<boolean>;
   toggleFullscreen?(): Promise<boolean>;
   onFullscreenChanged?(listener: (fullscreen: boolean) => void): () => void;
+  minimizeWindow?(): Promise<void>;
+  getMaximized?(): Promise<boolean>;
+  toggleMaximizeWindow?(): Promise<boolean>;
+  closeWindow?(): Promise<void>;
+  onMaximizedChanged?(listener: (maximized: boolean) => void): () => void;
   togglePresenterView?(): Promise<boolean>;
   setPresenterViewOpen?(open: boolean): Promise<boolean>;
   onPresenterViewVisibility?(listener: (open: boolean) => void): () => void;
@@ -88,13 +93,15 @@ async function bootStageRenderer(): Promise<void> {
   }
   const host: PresentorHostApi = maybeHost;
 
-  const [mode, windowed, initialDeck, keybindings, initialFullscreen] = await Promise.all([
-    host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
-    host.getWindowed ? host.getWindowed() : Promise.resolve(false),
-    host.getDeck(),
-    host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
-    host.getFullscreen ? host.getFullscreen() : Promise.resolve(false),
-  ]);
+  const [mode, windowed, initialDeck, keybindings, initialFullscreen, initialMaximized] =
+    await Promise.all([
+      host.getMode ? host.getMode() : Promise.resolve<LaunchMode>("present"),
+      host.getWindowed ? host.getWindowed() : Promise.resolve(false),
+      host.getDeck(),
+      host.getKeybindings ? host.getKeybindings() : Promise.resolve(undefined),
+      host.getFullscreen ? host.getFullscreen() : Promise.resolve(false),
+      host.getMaximized ? host.getMaximized() : Promise.resolve(false),
+    ]);
   let currentDeck = initialDeck;
   document.title = currentDeck.title ? `${currentDeck.title} — Presentor` : "Presentor";
 
@@ -104,6 +111,12 @@ async function bootStageRenderer(): Promise<void> {
     fullscreen: initialFullscreen,
     stageLocked: true,
     platform: host.platform,
+    windowControls: {
+      maximized: initialMaximized,
+      onMinimize: () => host.minimizeWindow?.(),
+      onToggleMaximize: () => host.toggleMaximizeWindow?.(),
+      onClose: () => host.closeWindow?.(),
+    },
   });
 
   function getContentViewport(): StageDimensions {
@@ -284,6 +297,10 @@ async function bootStageRenderer(): Promise<void> {
     shell.setFullscreen(fullscreen);
     stageController?.syncFullscreenState(fullscreen);
     syncViewportToWindow();
+  });
+
+  host.onMaximizedChanged?.((maximized) => {
+    shell.setMaximized(maximized);
   });
 
   host.onPresenterViewVisibility?.((open) => {
