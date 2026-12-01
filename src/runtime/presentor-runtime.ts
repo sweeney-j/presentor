@@ -335,6 +335,9 @@ export class PresentorRuntime {
       stageLocked: true,
       platform: options.platform,
       windowControls: options.windowControls,
+      onToggleSettings: () => {
+        this.toggleSettings();
+      },
     });
     if (options.windowViewport) {
       this.currentWindowViewport = { ...options.windowViewport };
@@ -538,6 +541,7 @@ export class PresentorRuntime {
               await this.resetKeybindings();
             },
             onStateChange: () => {
+              this.shell.setSettingsOpen(Boolean(this.stageController?.settingsOpen));
               this.syncPresenterViewState();
             },
           });
@@ -704,6 +708,18 @@ export class PresentorRuntime {
 
   get paletteElement(): HTMLElement | null {
     return this.stageController ? this.stageController.paletteElement : null;
+  }
+
+  get settingsOpen(): boolean {
+    return this.stageController ? this.stageController.settingsOpen : false;
+  }
+
+  get settingsElement(): HTMLElement | null {
+    return this.stageController ? this.stageController.settingsElement : null;
+  }
+
+  get settingsButtonElement(): HTMLButtonElement {
+    return this.shell.settingsButtonElement;
   }
 
   get presenterViewOpen(): boolean {
@@ -998,6 +1014,18 @@ export class PresentorRuntime {
     return this.stageController ? this.stageController.togglePalette() : false;
   }
 
+  openSettings(): void {
+    this.stageController?.openSettings();
+  }
+
+  closeSettings(): void {
+    this.stageController?.closeSettings();
+  }
+
+  toggleSettings(): boolean {
+    return this.stageController ? this.stageController.toggleSettings() : false;
+  }
+
   executeKeyAction(action: KeybindingAction): boolean {
     return this.stageController ? this.stageController.executeKeyAction(action) : false;
   }
@@ -1034,12 +1062,12 @@ export class PresentorRuntime {
         ? parseKeyChordInit(keyOrInit)
         : { bubbles: true, cancelable: true, ...keyOrInit };
 
-    // 0. While the Presenter Command Palette is open, all keys route strictly to the Palette UI
-    if (this.paletteOpen) {
+    // 0. While the Presenter Command Palette or standalone Settings modal is open, all keys route strictly to the modal UI
+    if (this.paletteOpen || this.settingsOpen) {
       const activeEl = doc.activeElement;
-      const paletteEl = this.paletteElement;
+      const modalEl = this.paletteElement ?? this.settingsElement;
       const target: EventTarget =
-        activeEl && paletteEl && paletteEl.contains(activeEl) ? activeEl : win;
+        activeEl && modalEl && modalEl.contains(activeEl) ? activeEl : win;
       const event = new win.KeyboardEvent("keydown", init);
       target.dispatchEvent(event);
       return event.defaultPrevented;
